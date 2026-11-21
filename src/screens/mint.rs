@@ -102,6 +102,7 @@ fn proof_row(title: String, detail: String, amount_sat: u64) -> Rect {
     rect()
         .horizontal()
         .width(Size::fill())
+        .content(Content::flex())
         .padding((10., 0.))
         .spacing(12.)
         .cross_align(Alignment::center())
