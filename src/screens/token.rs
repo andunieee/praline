@@ -1,6 +1,5 @@
 use freya::{
     clipboard::Clipboard,
-    icons::lucide,
     prelude::*,
     router::RouterContext,
 };
@@ -8,7 +7,10 @@ use freya::{
 use crate::{
     fmt,
     screens::use_selected_mint,
-    scan::scan_sheet,
+    scan::{
+        VIEWFINDER,
+        Viewfinder,
+    },
     ui::*,
 };
 
@@ -122,16 +124,17 @@ impl Component for ReceiveTokenScreen {
         let mut busy = use_state(|| false);
         let mut result = use_state(|| None::<Result<u64, String>>);
 
-        let mut scanning = use_state(|| false);
+        let live = use_state(|| false);
 
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
+            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    scanning.set(false);
+                    live.set(false);
                     token.set(contents.trim().to_owned());
                 }
             });
@@ -170,37 +173,29 @@ impl Component for ReceiveTokenScreen {
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
                     .spacing(12.)
+                    .cross_align(Alignment::center())
+                    .child(Viewfinder {
+                        size: VIEWFINDER,
+                        live: live(),
+                        toggle: Some(live),
+                    })
+                    .child(
+                        label()
+                            .color(palette().text_secondary)
+                            .text_align(TextAlign::Center)
+                            .text("Scan a cashu token, or paste it."),
+                    )
                     .child(
                         Input::new(token)
                             .width(Size::fill())
                             .placeholder("cashuA… / cashuB…"),
                     )
                     .child(
-                        rect()
-                            .horizontal()
-                            .width(Size::fill())
-                            .content(Content::flex())
-                            .spacing(8.)
-                            .child(
-                                button()
-                                    .width(Size::flex(1.))
-                                    .outline()
-                                    .on_press(move |_| {
-                                        if let Ok(text) = Clipboard::get() {
-                                            token.set(text.trim().to_owned());
-                                        }
-                                    })
-                                    .child("Paste"),
-                            )
-                            .maybe(cfg!(target_os = "android"), |el| {
-                                el.child(
-                                    button()
-                                        .width(Size::flex(1.))
-                                        .outline()
-                                        .on_press(move |_| scanning.set(true))
-                                        .child(icon(lucide::scan_line(), 18., palette().primary)),
-                                )
-                            }),
+                        wide_button("Paste").outline().on_press(move |_| {
+                            if let Ok(text) = Clipboard::get() {
+                                token.set(text.trim().to_owned());
+                            }
+                        }),
                     )
                     .maybe_child(outcome)
                     .child(
@@ -210,6 +205,5 @@ impl Component for ReceiveTokenScreen {
                             .on_press(redeem),
                     ),
             )
-            .maybe_child(scan_sheet(scanning, "Point the camera at a cashu token."))
     }
 }

@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use cassis_core::{Htlc, NetworkId};
+use cassis_core::Htlc;
 use cassis_networks::cashu::{HtlcTerms, decode_proofs};
 use cdk::{
     cdk_database::WalletDatabase,
@@ -15,6 +15,10 @@ use super::{Engine, cassis::cassis_network};
 pub struct ProofView {
     pub amount_sat: u64,
     pub keyset: String,
+    /// The secret that whoever holds it spends it with.
+    pub secret: String,
+    /// The point the mint knows it by (`Y`), in hex.
+    pub y: String,
     /// Whether it is set aside for an operation that is under way.
     pub reserved: bool,
 }
@@ -24,6 +28,10 @@ pub struct ProofView {
 pub struct LockedProofView {
     pub amount_sat: u64,
     pub keyset: String,
+    pub secret: String,
+    /// The Cassis network it is locked on.
+    pub network: String,
+    /// The hash it is locked to, which is also the id of the payment that funded it.
     pub payment_hash: String,
     /// Unix time after which it can be refunded.
     pub refundable_at: u64,
@@ -57,11 +65,13 @@ impl Engine {
                 .map(|p| ProofView {
                     amount_sat: u64::from(p.proof.amount),
                     keyset: p.proof.keyset_id.to_string(),
+                    secret: p.proof.secret.to_string(),
+                    y: p.y.to_hex(),
                     reserved: p.state != State::Unspent,
                 })
                 .collect();
             let locked = match cassis_network(&url) {
-                Some(network) => engine.locked_proofs(&network)?,
+                Some(network) => engine.locked_proofs(|n, _| n == network.0)?,
                 None => Vec::new(),
             };
             held.sort_by_key(|p| std::cmp::Reverse(p.amount_sat));
@@ -70,22 +80,32 @@ impl Engine {
         .await
     }
 
-    /// The proofs of the HTLCs the node funded on `network` and is waiting on, first refundable
-    /// first. They left the cdk wallet when they were locked, so only the node knows of them.
-    fn locked_proofs(&self, network: &NetworkId) -> Result<Vec<LockedProofView>, String> {
+    /// The proofs of the HTLCs the node funded and is waiting on, of the payments `keep` takes by
+    /// their network and payment hash, first refundable first. They left the cdk wallet when they
+    /// were locked, so only the node knows of them.
+    pub(crate) fn locked_proofs(
+        &self,
+        keep: impl Fn(&str, &str) -> bool,
+    ) -> Result<Vec<LockedProofView>, String> {
         let payments = self.0.node.db().pending_payments().all().map_err(|e| e.to_string())?;
         let mut locked = Vec::new();
-        for payment in payments.into_iter().filter(|p| p.network == network.0) {
+        for payment in payments {
             let Ok(htlc) = Htlc::try_from(&payment.htlc) else {
                 continue;
             };
+            let payment_hash = htlc.payment_hash.to_string();
+            if !keep(&payment.network, &payment_hash) {
+                continue;
+            }
             let Ok((proofs, _)) = decode_proofs(&htlc.descriptor) else {
                 continue;
             };
             locked.extend(proofs.iter().map(|proof| LockedProofView {
                 amount_sat: u64::from(proof.amount),
                 keyset: proof.keyset_id.to_string(),
-                payment_hash: htlc.payment_hash.to_string(),
+                secret: proof.secret.to_string(),
+                network: payment.network.clone(),
+                payment_hash: payment_hash.clone(),
                 refundable_at: HtlcTerms::of(proof).map_or(htlc.expiry, |terms| terms.locktime),
             }));
         }

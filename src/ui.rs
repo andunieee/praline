@@ -17,14 +17,18 @@ use crate::{
         TxView,
     },
     fmt,
+    app::Route,
     state::{
         Refresh,
+        SelectedTx,
     },
 };
 
 pub const ACCENT: Color = Color::from_rgb(201, 138, 84);
 pub const POSITIVE: Color = Color::from_rgb(76, 200, 120);
 pub const NEGATIVE: Color = Color::from_rgb(235, 95, 95);
+/// Money that left: told apart from [`NEGATIVE`], which is for what failed.
+pub const OUTGOING: Color = Color::from_rgb(120, 160, 230);
 
 pub fn palette() -> ColorsSheet {
     get_theme_or_default().read().colors.clone()
@@ -158,6 +162,22 @@ pub fn kv_row(key: impl Into<String>, value: impl Into<String>) -> Rect {
                 .max_lines(1)
                 .text_overflow(TextOverflow::Ellipsis)
                 .span(value),
+        )
+}
+
+/// A long value under its name, wrapping rather than cut: hashes, secrets, invoices.
+pub fn field(key: impl Into<String>, value: impl Into<String>) -> Rect {
+    let colors = palette();
+    rect()
+        .width(Size::fill())
+        .padding((10., 0.))
+        .spacing(4.)
+        .child(label().color(colors.text_secondary).text(key.into()))
+        .child(
+            SelectableText::new()
+                .width(Size::fill())
+                .font_size(13.)
+                .span(value.into()),
         )
 }
 
@@ -434,11 +454,16 @@ impl Component for TxRow {
         let tx = &self.tx;
         let (glyph, tint) = match tx.kind {
             TxKind::Deposit => (lucide::zap(), POSITIVE),
-            TxKind::Withdraw => (lucide::zap(), NEGATIVE),
-            TxKind::TokenSent => (lucide::arrow_up_right(), NEGATIVE),
+            TxKind::Withdraw => (lucide::zap(), OUTGOING),
+            TxKind::TokenSent => (lucide::arrow_up_right(), OUTGOING),
             TxKind::TokenReceived => (lucide::arrow_down_left(), POSITIVE),
-            TxKind::CassisSent => (lucide::arrow_up_right(), NEGATIVE),
+            TxKind::CassisSent => (lucide::arrow_up_right(), OUTGOING),
             TxKind::CassisReceived => (lucide::arrow_down_left(), POSITIVE),
+        };
+        // What failed moved nothing: it shows in its own color, whichever way it went.
+        let (glyph, tint) = match tx.status {
+            TxStatus::Failed => (lucide::circle_x(), NEGATIVE),
+            _ => (glyph, tint),
         };
         let amount_color = match tx.status {
             TxStatus::Failed => colors.text_secondary,
@@ -446,11 +471,9 @@ impl Component for TxRow {
             _ => colors.text_primary,
         };
         let amount = fmt::signed_sats(tx.amount_sat, tx.kind.incoming());
-        let status = match tx.status {
-            TxStatus::Pending => Some(pill("Pending", ACCENT)),
-            TxStatus::Failed => Some(pill("Failed", NEGATIVE)),
-            TxStatus::Done => None,
-        };
+        let status = tx_status_pill(tx.status);
+        let selected = use_consume::<SelectedTx>().0;
+        let id = tx.id.clone();
 
         rect()
             .horizontal()
@@ -459,6 +482,14 @@ impl Component for TxRow {
             .padding((10., 0.))
             .spacing(12.)
             .cross_align(Alignment::center())
+            .cursor(CursorIcon::Pointer)
+            .on_press({
+                let mut selected = selected;
+                move |_| {
+                    selected.set(Some(id.clone()));
+                    let _ = RouterContext::get().push(Route::Transaction);
+                }
+            })
             .child(icon_badge(glyph, 40., tint, tint.with_a(36)))
             .child(
                 rect()
@@ -492,9 +523,9 @@ impl Component for TxRow {
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
                             .text(if self.show_mint {
-                                format!("{} · {}", tx.mint_name, fmt::when(tx.at))
+                                format!("{} · {}", tx.mint_name, fmt::relative(tx.at))
                             } else {
-                                fmt::when(tx.at)
+                                fmt::relative(tx.at)
                             }),
                     ),
             )
@@ -505,6 +536,15 @@ impl Component for TxRow {
                     .color(amount_color)
                     .text(amount),
             )
+    }
+}
+
+/// What a transaction that is not done shows next to its kind.
+pub fn tx_status_pill(status: TxStatus) -> Option<Rect> {
+    match status {
+        TxStatus::Pending => Some(pill("Pending", ACCENT)),
+        TxStatus::Failed => Some(pill("Failed", NEGATIVE)),
+        TxStatus::Done => None,
     }
 }
 

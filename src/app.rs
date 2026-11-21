@@ -12,6 +12,7 @@ use crate::{
         PendingInvoice,
         Refresh,
         SelectedMint,
+        SelectedTx,
     },
     ui::{
         ACCENT,
@@ -104,6 +105,8 @@ pub fn app() -> impl IntoElement {
     use_init_theme(|| wallet_theme(true));
     let selected = use_state(|| None::<String>);
     use_provide_context(move || SelectedMint(selected));
+    let selected_tx = use_state(|| None::<String>);
+    use_provide_context(move || SelectedTx(selected_tx));
     let flow = use_state(|| None);
     use_provide_context(move || PendingFlow(flow));
     let invoice = use_state(|| None::<String>);
@@ -150,6 +153,8 @@ pub enum Route {
         ReceiveToken,
         #[route("/transactions", TransactionsScreen)]
         Transactions,
+        #[route("/transaction", TransactionScreen)]
+        Transaction,
         #[route("/pay", PayScreen)]
         Pay,
         #[route("/receive", ReceiveScreen)]
@@ -173,7 +178,7 @@ impl Component for Shell {
         let tabs = [
             NavTab::new(Route::Pay, "Pay", lucide::qr_code, wide),
             NavTab::new(Route::Receive, "Receive", lucide::arrow_down_left, wide),
-            NavTab::new(Route::Home, "Wallet", lucide::wallet, wide),
+            NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
             NavTab::new(Route::Settings, "Settings", lucide::settings, wide),
         ];
@@ -276,6 +281,7 @@ impl Component for NavTab {
                 | Route::ReceiveToken,
             ) => true,
             (Route::Pay, Route::Order) => true,
+            (Route::Transactions, Route::Transaction) => true,
             (a, b) => a == b,
         };
         let color = if active {

@@ -137,7 +137,7 @@ impl Component for ReceiveScreen {
                                         })
                                         .cursor(CursorIcon::Pointer)
                                         .on_press(move |_| chosen.set(i))
-                                        .child(label().max_lines(1).text(mint.name.clone()))
+                                        .child(label().max_lines(1).text(mint.title()))
                                         .into_element()
                                 })),
                         )

@@ -32,11 +32,10 @@ impl Component for HomeScreen {
 
         let body: Element = match &*mints.state() {
             FutureState::Fulfilled(Ok(list)) => {
-                let total: u64 = list.iter().map(|m| m.balance_sat).sum();
+                let order: Vec<String> = list.iter().map(|m| m.url.clone()).collect();
                 rect()
                     .width(Size::fill())
                     .spacing(24.)
-                    .child(Total { sats: total })
                     .child(
                         rect()
                             .horizontal()
@@ -48,6 +47,7 @@ impl Component for HomeScreen {
                                     .key(mint.url.clone())
                                     .child(MintCard {
                                         mint: mint.clone(),
+                                        order: order.clone(),
                                     })
                                     .into_element()
                             }))
@@ -55,6 +55,16 @@ impl Component for HomeScreen {
                     )
                     .maybe(list.is_empty(), |el| {
                         el.child(empty_state("Add a mint to start using the wallet."))
+                    })
+                    .maybe(list.len() > 1, |el| {
+                        el.child(
+                            label()
+                                .width(Size::fill())
+                                .font_size(12.)
+                                .color(palette().text_secondary)
+                                .text_align(TextAlign::Center)
+                                .text("Drag a mint onto another to move it there."),
+                        )
                     })
                     .maybe(adding(), |el| el.child(AddMint { adding }))
                     .into_element()
@@ -85,90 +95,129 @@ fn top_bar() -> Rect {
             label()
                 .font_size(22.)
                 .font_weight(FontWeight::BOLD)
-                .text("Praline"),
+                .text("Mints"),
         )
-}
-
-/// The balance over every mint.
-#[derive(PartialEq)]
-struct Total {
-    sats: u64,
-}
-
-impl Component for Total {
-    fn render(&self) -> impl IntoElement {
-        rect()
-            .width(Size::fill())
-            .spacing(2.)
-            .child(
-                label()
-                    .font_size(13.)
-                    .color(palette().text_secondary)
-                    .text("Balance"),
-            )
-            .child(
-                label()
-                    .font_size(40.)
-                    .font_weight(FontWeight::BOLD)
-                    .text(fmt::sats(self.sats)),
-            )
-    }
 }
 
 const CARD: f32 = 148.;
 
-/// A mint as a small square card, so they sit side by side and wrap.
+/// A mint being dragged to another place in the list, by URL.
+#[derive(Clone, PartialEq)]
+struct DraggedMint(String);
+
+/// `order` with `dragged` moved to where `target` is.
+fn moved(order: &[String], dragged: &str, target: &str) -> Vec<String> {
+    let mut order = order.to_vec();
+    let (Some(from), Some(to)) = (
+        order.iter().position(|u| u == dragged),
+        order.iter().position(|u| u == target),
+    ) else {
+        return order;
+    };
+    let url = order.remove(from);
+    order.insert(to, url);
+    order
+}
+
+/// A mint as a small square card, so they sit side by side and wrap. Dropping another card on it
+/// moves that one to its place.
 #[derive(PartialEq)]
 struct MintCard {
     mint: MintSummary,
+    /// The URLs of the mints as they are listed.
+    order: Vec<String>,
 }
 
 impl Component for MintCard {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
+        let engine = use_engine();
+        let refresh = use_refresh();
         let selected = use_consume::<SelectedMint>().0;
+        let mut over = use_state(|| false);
         let mint = self.mint.clone();
         let url = mint.url.clone();
-        rect()
-            .width(Size::px(CARD))
-            .height(Size::px(CARD))
-            .padding(14.)
-            .corner_radius(18.)
-            .background(colors.surface_secondary)
-            .main_align(Alignment::space_between())
-            .cursor(CursorIcon::Pointer)
-            .on_press({
-                let mut selected = selected;
-                move |_| {
-                    selected.set(Some(url.clone()));
-                    let _ = RouterContext::get().push(Route::Mint);
+
+        let on_drop = {
+            let (order, target) = (self.order.clone(), url.clone());
+            move |DraggedMint(dragged): DraggedMint| {
+                over.set(false);
+                if dragged == target {
+                    return;
                 }
-            })
-            .child(icon(lucide::landmark(), 22., ACCENT))
+                if engine.set_mint_order(&moved(&order, &dragged, &target)).is_ok() {
+                    bump(refresh);
+                }
+            }
+        };
+
+        let face = |background: Color| {
+            rect()
+                .width(Size::px(CARD))
+                .height(Size::px(CARD))
+                .padding(14.)
+                .corner_radius(18.)
+                .background(background)
+                .main_align(Alignment::space_between())
+                .child(icon(lucide::landmark(), 22., ACCENT))
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .spacing(2.)
+                        .child(
+                            label()
+                                .font_size(20.)
+                                .font_weight(FontWeight::BOLD)
+                                .max_lines(1)
+                                .text(fmt::sats(mint.balance_sat)),
+                        )
+                        .child(
+                            label()
+                                .font_size(13.)
+                                .font_weight(FontWeight::BOLD)
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis)
+                                .text(mint.host.clone()),
+                        )
+                        .maybe_child(mint.name.clone().map(|name| {
+                            label()
+                                .font_size(12.)
+                                .color(colors.text_secondary)
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis)
+                                .text(name)
+                        })),
+                )
+        };
+
+        DropZone::new(on_drop)
+            .on_drag_over(move |entered: bool| over.set(entered))
             .child(
-                rect()
-                    .width(Size::fill())
-                    .spacing(2.)
+                DragZone::new(DraggedMint(url.clone()))
+                    .drag_element(face(colors.surface_primary))
                     .child(
-                        label()
-                            .font_size(20.)
-                            .font_weight(FontWeight::BOLD)
-                            .max_lines(1)
-                            .text(fmt::sats(mint.balance_sat)),
-                    )
-                    .child(
-                        label()
-                            .font_size(12.)
-                            .color(colors.text_secondary)
-                            .max_lines(1)
-                            .text_overflow(TextOverflow::Ellipsis)
-                            .text(mint.name.clone()),
+                        face(colors.surface_secondary)
+                            .maybe(over(), |el| {
+                                el.border(
+                                    Border::new()
+                                        .fill(ACCENT)
+                                        .width(2.)
+                                        .alignment(BorderAlignment::Inner),
+                                )
+                            })
+                            .cursor(CursorIcon::Pointer)
+                            .on_press({
+                                let mut selected = selected;
+                                move |_| {
+                                    selected.set(Some(url.clone()));
+                                    let _ = RouterContext::get().push(Route::Mint);
+                                }
+                            }),
                     ),
             )
     }
 }
 
-/// The last card of the grid: opens and closes the add-mint form.
 #[derive(PartialEq)]
 struct AddTile {
     adding: State<bool>,
@@ -261,5 +310,18 @@ impl Component for AddMint {
                         .on_press(move |_| add()),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved;
+
+    #[test]
+    fn a_dropped_mint_takes_the_place_of_the_one_it_is_dropped_on() {
+        let order: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert_eq!(moved(&order, "a", "c"), ["b", "c", "a", "d"]);
+        assert_eq!(moved(&order, "d", "b"), ["a", "d", "b", "c"]);
+        assert_eq!(moved(&order, "x", "b"), order);
     }
 }

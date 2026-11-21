@@ -216,7 +216,7 @@ impl Engine {
             options.push(PayOption {
                 enough: summary.balance_sat >= amount_sat + fee_room(amount_sat),
                 mint_url: url,
-                mint_name: summary.name,
+                mint_name: summary.title(),
                 balance_sat: summary.balance_sat,
             });
         }
@@ -316,7 +316,7 @@ impl Engine {
                 continue;
             };
             if self.on_cassis(&summary.url) && networks.iter().any(|n| *n == id.0) {
-                found.push((summary.url, summary.name));
+                found.push((summary.url.clone(), summary.title()));
             }
         }
         Ok(found)

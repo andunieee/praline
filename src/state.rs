@@ -23,3 +23,7 @@ pub struct Refresh(pub State<u64>);
 /// A Lightning invoice to pay, for the withdraw screen to pick up.
 #[derive(Clone, Copy, PartialEq)]
 pub struct PendingInvoice(pub State<Option<String>>);
+
+/// The transaction the transaction screen is about, by the id of its list row.
+#[derive(Clone, Copy, PartialEq)]
+pub struct SelectedTx(pub State<Option<String>>);

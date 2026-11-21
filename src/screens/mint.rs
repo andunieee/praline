@@ -5,7 +5,8 @@ use freya::{
 
 use crate::{
     app::Route,
-    engine::{MintProofs, MintSummary},
+    engine::MintSummary,
+    screens::{HeldProofs, LockedProofs},
     fmt,
     state::SelectedMint,
     ui::*,
@@ -53,8 +54,13 @@ impl Component for MintScreen {
                     .child(Header {
                         mint: summary.clone(),
                     })
-                    .maybe_child((!proofs.locked.is_empty()).then(|| locked_proofs(proofs)))
-                    .child(held_proofs(proofs))
+                    .maybe_child((!proofs.locked.is_empty()).then(|| LockedProofs {
+                        proofs: proofs.locked.clone(),
+                        link: true,
+                    }))
+                    .child(HeldProofs {
+                        proofs: proofs.held.clone(),
+                    })
                     .child(
                         rect()
                             .width(Size::fill())
@@ -83,7 +89,7 @@ impl Component for MintScreen {
         };
 
         let title = match &*data.state() {
-            FutureState::Fulfilled(Ok((summary, _, _))) => summary.name.clone(),
+            FutureState::Fulfilled(Ok((summary, _, _))) => summary.host.clone(),
             _ => "Mint".to_owned(),
         };
 
@@ -94,79 +100,6 @@ impl Component for MintScreen {
             .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
             .into_element()
     }
-}
-
-/// One proof: what it is worth on the right, and what to know about it under `title`.
-fn proof_row(title: String, detail: String, amount_sat: u64) -> Rect {
-    let colors = palette();
-    rect()
-        .horizontal()
-        .width(Size::fill())
-        .content(Content::flex())
-        .padding((10., 0.))
-        .spacing(12.)
-        .cross_align(Alignment::center())
-        .child(
-            rect()
-                .width(Size::flex(1.))
-                .spacing(2.)
-                .child(label().font_size(15.).text(title))
-                .child(
-                    label()
-                        .font_size(12.)
-                        .color(colors.text_secondary)
-                        .max_lines(1)
-                        .text_overflow(TextOverflow::Ellipsis)
-                        .text(detail),
-                ),
-        )
-        .child(
-            label()
-                .font_size(16.)
-                .font_weight(FontWeight::BOLD)
-                .text(fmt::sats(amount_sat)),
-        )
-}
-
-fn locked_proofs(proofs: &MintProofs) -> Rect {
-    rect()
-        .width(Size::fill())
-        .spacing(8.)
-        .child(heading("Pending HTLC proofs"))
-        .child(card(
-            proofs
-                .locked
-                .iter()
-                .map(|p| {
-                    proof_row(
-                        format!("HTLC {}", fmt::short(&p.payment_hash)),
-                        format!("Refundable {}", fmt::when(p.refundable_at)),
-                        p.amount_sat,
-                    )
-                })
-                .collect(),
-        ))
-}
-
-fn held_proofs(proofs: &MintProofs) -> Rect {
-    rect()
-        .width(Size::fill())
-        .spacing(8.)
-        .child(heading("Proofs"))
-        .child(if proofs.held.is_empty() {
-            empty_state("No proofs.")
-        } else {
-            card(
-                proofs
-                    .held
-                    .iter()
-                    .map(|p| {
-                        let state = if p.reserved { "In use" } else { "Spendable" };
-                        proof_row(state.to_owned(), format!("Keyset {}", p.keyset), p.amount_sat)
-                    })
-                    .collect(),
-            )
-        })
 }
 
 #[derive(PartialEq)]
@@ -204,6 +137,12 @@ impl Component for Header {
                             .font_weight(FontWeight::BOLD)
                             .text(fmt::sats(self.mint.balance_sat)),
                     )
+                    .maybe_child(self.mint.name.clone().map(|name| {
+                        label()
+                            .font_size(14.)
+                            .text_align(TextAlign::Center)
+                            .text(name)
+                    }))
                     .child(
                         label()
                             .font_size(12.)
@@ -216,9 +155,19 @@ impl Component for Header {
                     .width(Size::fill())
                     .spacing(8.)
                     .child(row([
-                        Some(action("Lightning deposit", Route::Deposit)),
-                        Some(action("Lightning withdraw", Route::Withdraw)),
+                        Some(action("Send token", Route::SendToken)),
+                        Some(action("Redeem token", Route::ReceiveToken)),
                     ]))
+                    .maybe_child((self.mint.lightning_deposit || self.mint.lightning_withdraw).then(|| {
+                        row([
+                            self.mint
+                                .lightning_deposit
+                                .then(|| action("Lightning deposit", Route::Deposit)),
+                            self.mint
+                                .lightning_withdraw
+                                .then(|| action("Lightning withdraw", Route::Withdraw)),
+                        ])
+                    }))
                     .maybe_child((self.mint.onchain_deposit || self.mint.onchain_withdraw).then(|| {
                         row([
                             self.mint
@@ -229,10 +178,6 @@ impl Component for Header {
                                 .then(|| action("Onchain withdraw", Route::OnchainWithdraw)),
                         ])
                     }))
-                    .child(row([
-                        Some(action("Send token", Route::SendToken)),
-                        Some(action("Redeem", Route::ReceiveToken)),
-                    ])),
             )
     }
 }

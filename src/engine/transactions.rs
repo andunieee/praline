@@ -3,13 +3,14 @@ use std::str::FromStr;
 use cdk::{
     cdk_database::WalletDatabase,
     mint_url::MintUrl,
-    wallet::types::TransactionDirection,
+    wallet::types::{Transaction, TransactionDirection, TransactionId},
 };
 
 use super::{
     Engine,
     mints::host_of,
-    store::{CassisDirection, CassisStatus},
+    proofs::LockedProofView,
+    store::{CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSession, RouteHop},
 };
 
 /// What kind of money movement a transaction was.
@@ -58,6 +59,7 @@ pub struct TxView {
     pub id: String,
     pub kind: TxKind,
     pub mint_url: String,
+    /// The host of the mint.
     pub mint_name: String,
     pub amount_sat: u64,
     pub fee_sat: u64,
@@ -66,57 +68,106 @@ pub struct TxView {
     pub status: TxStatus,
 }
 
+/// A transaction with everything the wallet knows of it, for its own screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TxDetail {
+    pub view: TxView,
+    /// The Lightning invoice or bitcoin address it paid or was paid at.
+    pub payment_request: Option<String>,
+    /// What proves a withdrawal was paid: the preimage of its invoice.
+    pub payment_proof: Option<String>,
+    /// The merchant or server of a Cassis payment, as it called itself.
+    pub peer: Option<String>,
+    pub error: Option<String>,
+    /// The hops a Cassis payment was sent over, and the one it failed at.
+    pub route: Vec<RouteHop>,
+    pub failed_hop: Option<u32>,
+    /// When an invoice stops being payable, for Cassis payments.
+    pub expires_at: Option<u64>,
+    /// The COP session the payment was made in.
+    pub cop_session: Option<CopSession>,
+    /// The HTLC proofs the payment locked that are still waiting to be claimed or refunded.
+    pub pending_htlcs: Vec<LockedProofView>,
+}
+
+fn cdk_view(t: &Transaction) -> TxView {
+    let incoming = t.direction == TransactionDirection::Incoming;
+    let lightning = t.quote_id.is_some();
+    let onchain = t.payment_method.as_ref().is_some_and(|m| m.is_onchain());
+    let (kind, fallback) = match (incoming, lightning) {
+        (true, true) if onchain => (TxKind::Deposit, "Onchain deposit"),
+        (false, true) if onchain => (TxKind::Withdraw, "Onchain payment"),
+        (true, true) => (TxKind::Deposit, "Lightning deposit"),
+        (false, true) => (TxKind::Withdraw, "Lightning payment"),
+        (true, false) => (TxKind::TokenReceived, "Cashu token"),
+        (false, false) => (TxKind::TokenSent, "Cashu token"),
+    };
+    let url = t.mint_url.to_string();
+    TxView {
+        id: t.id().to_string(),
+        kind,
+        mint_name: host_of(&url),
+        mint_url: url,
+        amount_sat: u64::from(t.amount),
+        fee_sat: u64::from(t.fee),
+        description: t
+            .memo
+            .clone()
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| fallback.to_owned()),
+        at: t.timestamp,
+        status: TxStatus::Done,
+    }
+}
+
+fn cassis_view(t: &CassisTx) -> TxView {
+    let kind = match t.direction {
+        CassisDirection::Sent => TxKind::CassisSent,
+        CassisDirection::Received => TxKind::CassisReceived,
+    };
+    let description = match (&t.description, &t.peer) {
+        (Some(d), Some(p)) if !d.is_empty() => format!("{p}: {d}"),
+        (Some(d), None) if !d.is_empty() => d.clone(),
+        (_, Some(p)) => p.clone(),
+        _ => "Cassis payment".to_owned(),
+    };
+    TxView {
+        id: t.payment_hash.0.clone(),
+        kind,
+        mint_name: host_of(&t.mint_url),
+        mint_url: t.mint_url.clone(),
+        amount_sat: t.amount_sat,
+        fee_sat: t.fee_sat,
+        description,
+        at: t.at,
+        status: match t.status {
+            CassisStatus::Pending => TxStatus::Pending,
+            CassisStatus::Done => TxStatus::Done,
+            CassisStatus::Failed => TxStatus::Failed,
+        },
+    }
+}
+
 impl Engine {
     /// Every transaction, newest first; only those of `mint` if given.
     pub async fn transactions(&self, mint: Option<&str>) -> Result<Vec<TxView>, String> {
         let (engine, mint) = (self.clone(), mint.map(str::to_owned));
         self.run(async move {
-            let mut names = std::collections::HashMap::new();
-            for summary in engine.mints().await? {
-                names.insert(summary.url, summary.name);
-            }
-            let name = |url: &str| names.get(url).cloned().unwrap_or_else(|| host_of(url));
             let mint_filter = mint
                 .as_deref()
                 .map(MintUrl::from_str)
                 .transpose()
                 .map_err(|e| e.to_string())?;
 
-            let mut views = Vec::new();
-            let cdk = engine
+            let mut views: Vec<TxView> = engine
                 .0
                 .store
                 .list_transactions(mint_filter, None, None)
                 .await
-                .map_err(|e| e.to_string())?;
-            for t in cdk {
-                let incoming = t.direction == TransactionDirection::Incoming;
-                let lightning = t.quote_id.is_some();
-                let onchain = t.payment_method.as_ref().is_some_and(|m| m.is_onchain());
-                let (kind, fallback) = match (incoming, lightning) {
-                    (true, true) if onchain => (TxKind::Deposit, "Onchain deposit"),
-                    (false, true) if onchain => (TxKind::Withdraw, "Onchain payment"),
-                    (true, true) => (TxKind::Deposit, "Lightning deposit"),
-                    (false, true) => (TxKind::Withdraw, "Lightning payment"),
-                    (true, false) => (TxKind::TokenReceived, "Cashu token"),
-                    (false, false) => (TxKind::TokenSent, "Cashu token"),
-                };
-                let url = t.mint_url.to_string();
-                views.push(TxView {
-                    id: t.id().to_string(),
-                    kind,
-                    mint_name: name(&url),
-                    mint_url: url,
-                    amount_sat: u64::from(t.amount),
-                    fee_sat: u64::from(t.fee),
-                    description: t
-                        .memo
-                        .filter(|m| !m.is_empty())
-                        .unwrap_or_else(|| fallback.to_owned()),
-                    at: t.timestamp,
-                    status: TxStatus::Done,
-                });
-            }
+                .map_err(|e| e.to_string())?
+                .iter()
+                .map(cdk_view)
+                .collect();
 
             let cassis = match &mint {
                 Some(url) => engine
@@ -127,35 +178,66 @@ impl Engine {
                 None => engine.0.db.cassis_txes().all(),
             }
             .map_err(|e| e.to_string())?;
-            for t in cassis {
-                let kind = match t.direction {
-                    CassisDirection::Sent => TxKind::CassisSent,
-                    CassisDirection::Received => TxKind::CassisReceived,
-                };
-                let description = match (t.description, t.peer) {
-                    (Some(d), Some(p)) if !d.is_empty() => format!("{p}: {d}"),
-                    (Some(d), None) if !d.is_empty() => d,
-                    (_, Some(p)) => p,
-                    _ => "Cassis payment".to_owned(),
-                };
-                views.push(TxView {
-                    id: t.payment_hash.0,
-                    kind,
-                    mint_name: name(&t.mint_url),
-                    mint_url: t.mint_url,
-                    amount_sat: t.amount_sat,
-                    fee_sat: t.fee_sat,
-                    description,
-                    at: t.at,
-                    status: match t.status {
-                        CassisStatus::Pending => TxStatus::Pending,
-                        CassisStatus::Done => TxStatus::Done,
-                        CassisStatus::Failed => TxStatus::Failed,
-                    },
-                });
-            }
+            views.extend(cassis.iter().map(cassis_view));
             views.sort_by_key(|v| std::cmp::Reverse(v.at));
             Ok(views)
+        })
+        .await
+    }
+
+    /// The transaction `id` of a list, with all there is to know of it.
+    pub async fn transaction(&self, id: &str) -> Result<TxDetail, String> {
+        let (engine, id) = (self.clone(), id.to_owned());
+        self.run(async move {
+            if let Some(t) = engine
+                .0
+                .db
+                .cassis_txes()
+                .get(CassisTxHash(id.clone()))
+                .map_err(|e| e.to_string())?
+            {
+                let cop_session = match &t.cop_session {
+                    Some(session) => engine.0.db.cop_sessions().get(session.clone()).map_err(|e| e.to_string())?,
+                    None => None,
+                };
+                let pending_htlcs = match t.direction {
+                    CassisDirection::Sent => engine.locked_proofs(|_, hash| hash == id)?,
+                    CassisDirection::Received => Vec::new(),
+                };
+                return Ok(TxDetail {
+                    view: cassis_view(&t),
+                    payment_request: None,
+                    payment_proof: None,
+                    peer: t.peer,
+                    error: t.error.or(t.hop_error),
+                    route: t.route,
+                    failed_hop: t.failed_hop,
+                    expires_at: Some(t.expires_at),
+                    cop_session,
+                    pending_htlcs,
+                });
+            }
+
+            let tx_id = TransactionId::from_str(&id).map_err(|_| "this transaction is gone".to_owned())?;
+            let t = engine
+                .0
+                .store
+                .get_transaction(tx_id)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("this transaction is gone")?;
+            Ok(TxDetail {
+                view: cdk_view(&t),
+                payment_request: t.payment_request.clone(),
+                payment_proof: t.payment_proof.clone(),
+                peer: None,
+                error: None,
+                route: Vec::new(),
+                failed_hop: None,
+                expires_at: None,
+                cop_session: None,
+                pending_htlcs: Vec::new(),
+            })
         })
         .await
     }

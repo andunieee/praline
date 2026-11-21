@@ -100,13 +100,16 @@ impl Component for PayScreen {
                         spawn(async move {
                             match engine.mints().await {
                                 Ok(mints) => {
-                                    match mints.into_iter().max_by_key(|m| m.balance_sat) {
+                                    let payers = mints.into_iter().filter(|m| m.lightning_withdraw);
+                                    match payers.max_by_key(|m| m.balance_sat) {
                                         Some(mint) => {
                                             selected.set(Some(mint.url));
                                             pending_invoice.set(Some(invoice));
                                             let _ = RouterContext::get().push(Route::Withdraw);
                                         }
-                                        None => message.set(Some(Err("Add a mint first.".into()))),
+                                        None => message.set(Some(Err(
+                                            "None of your mints pays Lightning invoices.".into(),
+                                        ))),
                                     }
                                 }
                                 Err(e) => message.set(Some(Err(e))),
@@ -221,7 +224,7 @@ impl Component for PayScreen {
                                         label()
                                             .font_size(12.)
                                             .color(colors.text_secondary)
-                                            .text(fmt::when(flow.last_opened)),
+                                            .text(fmt::relative(flow.last_opened)),
                                     ),
                             )
                             .into_element(),

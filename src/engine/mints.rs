@@ -8,21 +8,48 @@ use cdk::{
     Amount,
 };
 
-use super::Engine;
+use super::{
+    Engine,
+    store::{Blob, BlobKey},
+};
+
+const MINT_ORDER_KEY: &str = "setting/mint_order";
 
 /// A mint of the wallet, with what it holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MintSummary {
     pub url: String,
-    pub name: String,
+    /// The host it is served at, which names it before anything it says of itself.
+    pub host: String,
+    /// The name the mint gives itself, if any.
+    pub name: Option<String>,
     /// What the wallet holds there, in sats.
     pub balance_sat: u64,
     /// Whether payments can be made through it with Cassis (`cashu::<host>`).
     pub cassis: bool,
+    /// Whether the mint makes ecash from paid Lightning invoices (NUT-04 `bolt11`).
+    pub lightning_deposit: bool,
+    /// Whether the mint pays Lightning invoices out of ecash (NUT-05 `bolt11`).
+    pub lightning_withdraw: bool,
     /// Whether the mint makes ecash from bitcoin sent to an address.
     pub onchain_deposit: bool,
     /// Whether the mint pays bitcoin addresses out of ecash.
     pub onchain_withdraw: bool,
+}
+
+impl MintSummary {
+    /// `host · name`, or the host alone.
+    pub fn title(&self) -> String {
+        mint_title(&self.host, self.name.as_deref())
+    }
+}
+
+/// How a mint is called in lists: its host, then the name it gives itself.
+pub(crate) fn mint_title(host: &str, name: Option<&str>) -> String {
+    match name {
+        Some(name) if !name.is_empty() && name != host => format!("{host} · {name}"),
+        _ => host.to_owned(),
+    }
 }
 
 /// The URL of a mint as the wallet keeps it: with its scheme, and no trailing slash.
@@ -84,7 +111,7 @@ impl Engine {
         .await
     }
 
-    /// The mints, in the order they were added.
+    /// The mints, in the order the user put them in; the others after, by address.
     pub async fn mints(&self) -> Result<Vec<MintSummary>, String> {
         let engine = self.clone();
         self.run(async move {
@@ -94,7 +121,8 @@ impl Engine {
                 .into_keys()
                 .map(|url| url.to_string())
                 .collect();
-            urls.sort();
+            let order = engine.mint_order();
+            urls.sort_by_key(|url| (order.iter().position(|o| o == url).unwrap_or(usize::MAX), url.clone()));
             let mut mints = Vec::with_capacity(urls.len());
             for url in urls {
                 mints.push(engine.mint_summary(&url).await?);
@@ -111,25 +139,28 @@ impl Engine {
         )
         .await
         .map_err(|e| e.to_string())?;
-        let onchain = PaymentMethod::Known(KnownMethod::Onchain);
-        let supports = |deposit: bool| {
+        // What the mint says it supports in its info (NUT-06), under NUT-04 and NUT-05.
+        let supports = |method: &PaymentMethod, deposit: bool| {
             info.as_ref().is_some_and(|info| {
                 let unit = CurrencyUnit::Sat;
                 if deposit {
-                    !info.nuts.nut04.disabled && info.nuts.nut04.get_settings(&unit, &onchain).is_some()
+                    !info.nuts.nut04.disabled && info.nuts.nut04.get_settings(&unit, method).is_some()
                 } else {
-                    !info.nuts.nut05.disabled && info.nuts.nut05.get_settings(&unit, &onchain).is_some()
+                    !info.nuts.nut05.disabled && info.nuts.nut05.get_settings(&unit, method).is_some()
                 }
             })
         };
-        let (onchain_deposit, onchain_withdraw) = (supports(true), supports(false));
-        let name = info
-            .and_then(|info| info.name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| host_of(url));
+        let onchain = PaymentMethod::Known(KnownMethod::Onchain);
+        let (onchain_deposit, onchain_withdraw) = (supports(&onchain, true), supports(&onchain, false));
+        let (lightning_deposit, lightning_withdraw) =
+            (supports(&PaymentMethod::BOLT11, true), supports(&PaymentMethod::BOLT11, false));
+        let name = info.and_then(|info| info.name).filter(|name| !name.is_empty());
         Ok(MintSummary {
             url: url.to_owned(),
+            host: host_of(url),
             name,
+            lightning_deposit,
+            lightning_withdraw,
             onchain_deposit,
             onchain_withdraw,
             balance_sat: self.balance(url).await?,
@@ -145,6 +176,34 @@ impl Engine {
             .await
             .map_err(|e| e.to_string())?;
         Ok(u64::from(held))
+    }
+
+    /// The mints in the order the user put them in, by URL.
+    fn mint_order(&self) -> Vec<String> {
+        self.0
+            .db
+            .blobs()
+            .get(BlobKey(MINT_ORDER_KEY.to_owned()))
+            .ok()
+            .flatten()
+            .and_then(|blob| serde_json::from_slice(&blob.data).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keep the order the mints are listed in.
+    pub fn set_mint_order(&self, urls: &[String]) -> Result<(), String> {
+        let data = serde_json::to_vec(urls).map_err(|e| e.to_string())?;
+        self.0
+            .db
+            .blobs()
+            .upsert(&Blob {
+                key: BlobKey(MINT_ORDER_KEY.to_owned()),
+                kind: "setting".to_owned(),
+                group: String::new(),
+                data,
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// Forget a mint. Only one that holds nothing.

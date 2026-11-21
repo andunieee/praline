@@ -25,8 +25,8 @@ use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RequestedPayment, normalize_relay};
 pub use mints::{Deposit, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
-pub use transactions::{TxKind, TxStatus, TxView};
-pub use proofs::MintProofs;
+pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
+pub use proofs::{LockedProofView, ProofView};
 
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]

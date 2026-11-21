@@ -342,7 +342,7 @@ impl Component for PayCard {
                             .map(|d| kv_row("For", d).into_element()),
                     )
                     .maybe_child(self.memo.clone().map(|m| kv_row("Note", m).into_element()))
-                    .child(kv_row("Expires", fmt::when(offer.expires_at))),
+                    .child(kv_row("Expires", fmt::relative(offer.expires_at))),
             )
             .child(if options.is_empty() {
                 notice(

@@ -2,8 +2,8 @@
 
 A [Cashu](https://cashu.space) wallet for desktop and Android, built with [Freya](https://github.com/marc2332/freya), whose main way to pay is [Cassis](https://github.com/andunieee/cassis) through the [Cassis Order Protocol](https://github.com/cassiscash/cassis_order_protocol) (COP).
 
-- **Mints**: the home screen lists the mints you added with their balances. Tapping one shows its balance, its transactions and what you can do there: deposit and withdraw over Lightning (mint and melt), send a token, redeem one.
-- **Activity**: every transaction, tagged by type (deposit, withdraw, token sent or received, Cassis sent or received), with its amount, description and mint.
+- **Mints**: the home screen lists the mints you added with their balances, in the order you drag them into. Tapping one shows its balance, its proofs, its transactions and what you can do there: send a token, redeem one, and deposit and withdraw over Lightning or onchain where the mint supports it (NUT-04/05 in its NUT-06 info).
+- **Activity**: every transaction, tagged by type (deposit, withdraw, token sent or received, Cassis sent or received), with its amount, description and mint. Tapping one shows all there is to know of it: its route, the order (COP session) it was paid in, and the HTLC proofs it locked that are still pending.
 - **Pay**: scan or paste a `cop://` address or a web address that publishes one, a Lightning invoice or a cashu token. An order is a hypereffect page the merchant streams; when it sends an invoice, the wallet shows its own payment screen for it, and when it offers money (a refund) the wallet makes an invoice for it.
 - One recovery phrase covers everything: cdk's seed and the Cassis keys derive from it.
 
@@ -17,7 +17,7 @@ src/
     cassis.rs      Cassis node: pay an invoice, answer an invoicerequest
     transactions.rs  the lists
   app.rs         theme, routes, shell with bottom navigation
-  screens/       home (mints), mint, transactions, deposit, withdraw, token, pay, order, settings
+  screens/       home (mints), mint, proofs, transactions, transaction, deposit, withdraw, token, pay, order, settings
   ui.rs          shared widgets
 ```
 

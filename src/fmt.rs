@@ -41,6 +41,55 @@ pub fn when(unix: u64) -> String {
     )
 }
 
+/// `5 minutes ago`, `in 3 hours`; the date of [`when`] for what is more than a week past.
+pub fn relative(unix: u64) -> String {
+    relative_to(unix, now())
+}
+
+/// Both: `5 minutes ago · 2026-11-16 14:03`.
+pub fn relative_and_when(unix: u64) -> String {
+    let relative = relative(unix);
+    let absolute = when(unix);
+    if relative == absolute {
+        absolute
+    } else {
+        format!("{relative} · {absolute}")
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+const WEEK: u64 = 7 * DAY;
+
+fn relative_to(unix: u64, now: u64) -> String {
+    let past = unix <= now;
+    let distance = now.abs_diff(unix);
+    if past && distance > WEEK {
+        return when(unix);
+    }
+    if distance < MINUTE {
+        return if past { "just now" } else { "in a moment" }.to_owned();
+    }
+    let (n, unit) = match distance {
+        d if d < HOUR => (d / MINUTE, "minute"),
+        d if d < DAY => (d / HOUR, "hour"),
+        d => (d / DAY, "day"),
+    };
+    let plural = if n == 1 { "" } else { "s" };
+    if past {
+        format!("{n} {unit}{plural} ago")
+    } else {
+        format!("in {n} {unit}{plural}")
+    }
+}
+
 /// `5f1c9d0a…2e1f0a9b`.
 pub fn short(text: &str) -> String {
     if text.chars().count() <= 20 {
@@ -61,5 +110,18 @@ mod tests {
         assert_eq!(group_thousands(12), "12");
         assert_eq!(when(0), "1970-01-01 00:00");
         assert_eq!(when(1_793_875_200), "2026-11-05 10:40");
+    }
+
+    #[test]
+    fn relative_dates() {
+        let now = 1_793_875_200;
+        assert_eq!(relative_to(now - 20, now), "just now");
+        assert_eq!(relative_to(now - 60, now), "1 minute ago");
+        assert_eq!(relative_to(now - 5 * MINUTE - 30, now), "5 minutes ago");
+        assert_eq!(relative_to(now + 3 * HOUR + 59, now), "in 3 hours");
+        assert_eq!(relative_to(now - 2 * DAY, now), "2 days ago");
+        assert_eq!(relative_to(now - WEEK, now), "7 days ago");
+        assert_eq!(relative_to(now - WEEK - 1, now), when(now - WEEK - 1));
+        assert_eq!(relative_to(now + 10 * DAY, now), "in 10 days");
     }
 }
