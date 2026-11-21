@@ -163,8 +163,14 @@ impl Component for SkinButton {
             ButtonVariant::Plain => (Color::TRANSPARENT, colors.surface_secondary, ACCENT),
         };
         let on_press = self.on_press.clone();
+        // Flex fills a column and shares a row with the other buttons; a plain button is only as
+        // wide as its label, so one beside text or a main action doesn't take half the row.
+        let width = match self.variant {
+            ButtonVariant::Plain => Size::auto(),
+            _ => Size::flex(1.),
+        };
         rect()
-            .width(Size::fill())
+            .width(width)
             .padding((13., 16.))
             .corner_radius(14.)
             .center()
