@@ -54,7 +54,7 @@ impl Component for Viewfinder {
             .child(if live {
                 feed().into_element()
             } else {
-                idle(toggle.is_some()).into_element()
+                idle().into_element()
             })
             .child(corner(true, true))
             .child(corner(true, false))
@@ -72,20 +72,12 @@ impl Component for Viewfinder {
 }
 
 /// The viewfinder while the camera is off.
-fn idle(tappable: bool) -> Rect {
+fn idle() -> Rect {
     rect()
         .center()
         .spacing(8.)
         .cross_align(Alignment::center())
         .child(icon(lucide::qr_code(), 64., Color::from_af32rgb(0.15, 255, 255, 255)))
-        .maybe(tappable, |el| {
-            el.child(
-                label()
-                    .font_size(13.)
-                    .color(palette().text_secondary)
-                    .text("Tap to scan"),
-            )
-        })
 }
 
 #[cfg(target_os = "android")]
@@ -151,7 +143,7 @@ impl Component for CameraFeed {
 }
 
 /// The scanner over the whole window, while `open`: for screens with no room for a viewfinder.
-pub fn scan_sheet(mut open: State<bool>, hint: &'static str) -> Option<Rect> {
+pub fn scan_sheet(mut open: State<bool>) -> Option<Rect> {
     open().then(|| {
         overlay(
             rect()
@@ -172,12 +164,6 @@ pub fn scan_sheet(mut open: State<bool>, hint: &'static str) -> Option<Rect> {
                     live: true,
                     toggle: None,
                 })
-                .child(
-                    label()
-                        .color(palette().text_secondary)
-                        .text_align(TextAlign::Center)
-                        .text(hint),
-                )
                 .child(
                     button()
                         .width(Size::fill())

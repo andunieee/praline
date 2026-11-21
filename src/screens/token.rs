@@ -82,11 +82,6 @@ impl Component for SendTokenScreen {
                         .text(fmt::sats(sats)),
                 )
                 .child(QrCard { data: token })
-                .child(
-                    label()
-                        .color(palette().text_secondary)
-                        .text("A token is money: whoever has it can redeem it."),
-                )
                 .child(wide_button("Done").filled().on_press(|_| {
                     RouterContext::get().go_back();
                 }))
@@ -179,12 +174,6 @@ impl Component for ReceiveTokenScreen {
                         live: live(),
                         toggle: Some(live),
                     })
-                    .child(
-                        label()
-                            .color(palette().text_secondary)
-                            .text_align(TextAlign::Center)
-                            .text("Scan a cashu token, or paste it."),
-                    )
                     .child(
                         Input::new(token)
                             .width(Size::fill())

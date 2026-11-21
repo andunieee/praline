@@ -12,7 +12,6 @@ impl Component for SettingsScreen {
     fn render(&self) -> impl IntoElement {
         let engine = use_engine();
         let mut show_phrase = use_state(|| false);
-        let colors = palette();
         let relays = use_state({
             let engine = engine.clone();
             move || engine.relays().join(", ")
@@ -40,12 +39,6 @@ impl Component for SettingsScreen {
                             .width(Size::fill())
                             .padding((12., 0.))
                             .spacing(10.)
-                            .child(
-                                label()
-                                    .font_size(12.)
-                                    .color(colors.text_secondary)
-                                    .text("Where Cassis routes are looked up when a payment needs one. Separate them with commas."),
-                            )
                             .child(Input::new(relays).width(Size::fill()).placeholder("nos.lol, relay.primal.net"))
                             .maybe_child(relay_message.read().clone().map(|m| match m {
                                 Ok(text) => notice(text, POSITIVE),
@@ -91,12 +84,6 @@ impl Component for SettingsScreen {
                             } else {
                                 label().text(phrase).into_element()
                             })
-                            .child(
-                                label()
-                                    .font_size(12.)
-                                    .color(colors.text_secondary)
-                                    .text("These twelve words are the keys to your funds, at every mint and on Cassis. Write them down and keep them private."),
-                            )
                             .child(
                                 button()
                                     .outline()

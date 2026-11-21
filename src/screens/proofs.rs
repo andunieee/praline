@@ -13,10 +13,14 @@ use crate::{
     ui::*,
 };
 
-/// A proof as a pill. `open` marks the one whose details show; `dim` one that cannot be spent now.
-fn proof_pill(text: String, open: bool, dim: bool) -> Rect {
+/// A proof as a pill: its amount, then `note` smaller. `open` marks the one whose details show;
+/// `dim` one that cannot be spent now.
+fn proof_pill(text: String, note: Option<String>, open: bool, dim: bool) -> Rect {
     let colors = palette();
     rect()
+        .horizontal()
+        .spacing(6.)
+        .cross_align(Alignment::center())
         .padding((7., 12.))
         .corner_radius(99.)
         .background(if open { ACCENT.with_a(48) } else { colors.surface_secondary })
@@ -32,8 +36,16 @@ fn proof_pill(text: String, open: bool, dim: bool) -> Rect {
                 .font_size(14.)
                 .font_weight(FontWeight::BOLD)
                 .color(if dim { colors.text_secondary } else { colors.text_primary })
+                .max_lines(1)
                 .text(text),
         )
+        .maybe_child(note.map(|note| {
+            label()
+                .font_size(12.)
+                .color(colors.text_secondary)
+                .max_lines(1)
+                .text(note)
+        }))
 }
 
 /// Pills side by side, wrapping onto the next line at the edge.
@@ -65,7 +77,7 @@ impl Component for HeldProofs {
                 card(vec![
                     kv_row("Amount", fmt::sats(p.amount_sat)),
                     kv_row("State", if p.reserved { "In use" } else { "Spendable" }),
-                    kv_row("Keyset", p.keyset.clone()),
+                    field("Keyset", p.keyset.clone()),
                     field("Secret", p.secret.clone()),
                     field("Y", p.y.clone()),
                 ])
@@ -85,6 +97,7 @@ impl Component for HeldProofs {
                             let y = p.y.clone();
                             proof_pill(
                                 fmt::sats(p.amount_sat),
+                                None,
                                 current.as_ref() == Some(&p.y),
                                 p.reserved,
                             )
@@ -131,7 +144,7 @@ impl Component for LockedProofs {
                         kv_row("Amount", fmt::sats(p.amount_sat)),
                         kv_row("Refundable", fmt::relative_and_when(p.refundable_at)),
                         kv_row("Network", p.network.clone()),
-                        kv_row("Keyset", p.keyset.clone()),
+                        field("Keyset", p.keyset.clone()),
                         field("Payment hash", p.payment_hash.clone()),
                         field("Secret", p.secret.clone()),
                     ]))
@@ -156,7 +169,8 @@ impl Component for LockedProofs {
                     .map(|p| {
                         let secret = p.secret.clone();
                         proof_pill(
-                            format!("{} · {}", fmt::sats(p.amount_sat), fmt::relative(p.refundable_at)),
+                            fmt::sats(p.amount_sat),
+                            Some(fmt::relative(p.refundable_at)),
                             current.as_ref() == Some(&p.secret),
                             false,
                         )

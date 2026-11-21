@@ -58,16 +58,10 @@ impl Component for OnchainDepositScreen {
             });
         };
 
-        let colors = palette();
         let body: Element = match stage.read().clone() {
             Stage::Start => rect()
                 .width(Size::fill())
                 .spacing(16.)
-                .child(
-                    label()
-                        .color(colors.text_secondary)
-                        .text("The mint will give you a bitcoin address. Any amount sent to it once confirmed becomes ecash."),
-                )
                 .child(
                     wide_button(if busy() { "Asking the mint…" } else { "Get an address" })
                         .filled()
@@ -82,11 +76,6 @@ impl Component for OnchainDepositScreen {
                 .child(QrCard {
                     data: deposit.address.clone(),
                 })
-                .child(
-                    label()
-                        .color(colors.text_secondary)
-                        .text("Send bitcoin to this address. The ecash arrives once the transaction is confirmed; keep the app open until then."),
-                )
                 .into_element(),
             Stage::Done(received) => rect()
                 .width(Size::fill())

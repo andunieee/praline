@@ -92,11 +92,6 @@ impl Component for DepositScreen {
                 .child(QrCard {
                     data: deposit.invoice.clone(),
                 })
-                .child(
-                    label()
-                        .color(palette().text_secondary)
-                        .text("Pay this Lightning invoice. The ecash arrives when it is paid."),
-                )
                 .into_element(),
             Stage::Done(received) => rect()
                 .width(Size::fill())

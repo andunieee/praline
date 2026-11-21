@@ -56,16 +56,6 @@ impl Component for HomeScreen {
                     .maybe(list.is_empty(), |el| {
                         el.child(empty_state("Add a mint to start using the wallet."))
                     })
-                    .maybe(list.len() > 1, |el| {
-                        el.child(
-                            label()
-                                .width(Size::fill())
-                                .font_size(12.)
-                                .color(palette().text_secondary)
-                                .text_align(TextAlign::Center)
-                                .text("Drag a mint onto another to move it there."),
-                        )
-                    })
                     .maybe(adding(), |el| el.child(AddMint { adding }))
                     .into_element()
             }

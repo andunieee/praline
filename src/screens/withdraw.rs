@@ -207,7 +207,7 @@ impl Component for WithdrawScreen {
             .height(Size::fill())
             .child(page_header("Withdraw", true))
             .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
-            .maybe_child(scan_sheet(scanning, "Point the camera at a Lightning invoice."))
+            .maybe_child(scan_sheet(scanning))
             .into_element()
     }
 }

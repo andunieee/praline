@@ -164,12 +164,6 @@ impl Component for ReceiveScreen {
                     data: requested.invoice,
                 })
                 .child(
-                    label()
-                        .color(palette().text_secondary)
-                        .text_align(TextAlign::Center)
-                        .text("Waiting for the payment. The invoice expires in 15 minutes."),
-                )
-                .child(
                     wide_button("Cancel")
                         .flat()
                         .on_press(move |_| stage.set(Stage::Asking)),

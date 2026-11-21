@@ -255,12 +255,6 @@ impl Component for PayScreen {
                         toggle: Some(live),
                     })
                     .child(
-                        label()
-                            .color(palette().text_secondary)
-                            .text_align(TextAlign::Center)
-                            .text("Scan an order, or paste a cop:// address, a web address, a Cassis or Lightning invoice or a cashu token."),
-                    )
-                    .child(
                         Input::new(input)
                             .width(Size::fill())
                             .placeholder("cop://… · example.com/order · lnbc… · cashu…")
