@@ -10,6 +10,7 @@ use crate::{
     fmt,
     screens::use_selected_mint,
     state::PendingInvoice,
+    scan::scan_sheet,
     ui::*,
 };
 
@@ -43,6 +44,8 @@ impl Component for WithdrawScreen {
             }
         });
 
+        let mut scanning = use_state(|| false);
+
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
@@ -50,6 +53,7 @@ impl Component for WithdrawScreen {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
+                    scanning.set(false);
                     invoice.set(contents.trim().trim_start_matches("lightning:").to_owned());
                 }
             });
@@ -106,10 +110,7 @@ impl Component for WithdrawScreen {
                                 button()
                                     .width(Size::flex(1.))
                                     .outline()
-                                    .on_press(|_| {
-                                        #[cfg(target_os = "android")]
-                                        crate::scanner::start();
-                                    })
+                                    .on_press(move |_| scanning.set(true))
                                     .child("Scan"),
                             )
                         }),
@@ -206,6 +207,7 @@ impl Component for WithdrawScreen {
             .height(Size::fill())
             .child(page_header("Withdraw", true))
             .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .maybe_child(scan_sheet(scanning, "Point the camera at a Lightning invoice."))
             .into_element()
     }
 }

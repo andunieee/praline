@@ -6,6 +6,9 @@ mod engine;
 mod fmt;
 #[cfg(target_os = "android")]
 mod scanner;
+#[cfg(any(target_os = "android", test))]
+mod qr;
+mod scan;
 mod skin;
 mod screens;
 mod state;

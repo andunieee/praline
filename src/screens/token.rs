@@ -8,6 +8,7 @@ use freya::{
 use crate::{
     fmt,
     screens::use_selected_mint,
+    scan::scan_sheet,
     ui::*,
 };
 
@@ -121,6 +122,8 @@ impl Component for ReceiveTokenScreen {
         let mut busy = use_state(|| false);
         let mut result = use_state(|| None::<Result<u64, String>>);
 
+        let mut scanning = use_state(|| false);
+
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
@@ -128,6 +131,7 @@ impl Component for ReceiveTokenScreen {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
+                    scanning.set(false);
                     token.set(contents.trim().to_owned());
                 }
             });
@@ -193,10 +197,7 @@ impl Component for ReceiveTokenScreen {
                                     button()
                                         .width(Size::flex(1.))
                                         .outline()
-                                        .on_press(|_| {
-                                            #[cfg(target_os = "android")]
-                                            crate::scanner::start();
-                                        })
+                                        .on_press(move |_| scanning.set(true))
                                         .child(icon(lucide::scan_line(), 18., palette().primary)),
                                 )
                             }),
@@ -209,5 +210,6 @@ impl Component for ReceiveTokenScreen {
                             .on_press(redeem),
                     ),
             )
+            .maybe_child(scan_sheet(scanning, "Point the camera at a cashu token."))
     }
 }
