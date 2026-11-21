@@ -26,6 +26,10 @@ use crate::{
 /// applied as padding on the root element, so no extra space is needed.
 const BOTTOM_INSET: f32 = if cfg!(target_os = "android") { 0. } else { 6. };
 
+/// The window width from which the tabs become a sidebar.
+const SIDEBAR_FROM: f32 = 720.;
+const SIDEBAR_WIDTH: f32 = 200.;
+
 pub fn wallet_theme(dark: bool) -> Theme {
     let mut theme = if dark { dark_theme() } else { light_theme() };
     theme.name = if dark { "dark" } else { "light" };
@@ -148,6 +152,8 @@ pub enum Route {
         Transactions,
         #[route("/pay", PayScreen)]
         Pay,
+        #[route("/receive", ReceiveScreen)]
+        Receive,
         #[route("/order", OrderScreen)]
         Order,
         #[route("/settings", SettingsScreen)]
@@ -161,41 +167,75 @@ impl Component for Shell {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
         let insets = crate::insets::use_insets();
+        let mut width = use_state(|| 0f32);
+        let wide = width() >= SIDEBAR_FROM;
 
-        rect()
+        let tabs = [
+            NavTab::new(Route::Pay, "Pay", lucide::qr_code, wide),
+            NavTab::new(Route::Receive, "Receive", lucide::arrow_down_left, wide),
+            NavTab::new(Route::Home, "Wallet", lucide::wallet, wide),
+            NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
+            NavTab::new(Route::Settings, "Settings", lucide::settings, wide),
+        ];
+        let edge = |side: BorderWidth| {
+            Border::new()
+                .fill(colors.border)
+                .width(side)
+                .alignment(BorderAlignment::Inner)
+        };
+        let nav = if wide {
+            rect()
+                .width(Size::px(SIDEBAR_WIDTH))
+                .height(Size::fill())
+                .padding((20., 12., BOTTOM_INSET, 12.))
+                .spacing(4.)
+                .background(colors.surface_tertiary)
+                .border(edge(BorderWidth {
+                    right: 1.,
+                    ..Default::default()
+                }))
+                .child(
+                    label()
+                        .font_size(20.)
+                        .font_weight(FontWeight::BOLD)
+                        .margin((0., 12., 16., 12.))
+                        .text("Praline"),
+                )
+                .children(tabs.map(|tab| tab.into_element()))
+        } else {
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .padding((8., 8., BOTTOM_INSET, 8.))
+                .background(colors.surface_tertiary)
+                .border(edge(BorderWidth {
+                    top: 1.,
+                    ..Default::default()
+                }))
+                .children(tabs.map(|tab| tab.into_element()))
+        };
+        // Keyed, so the screen keeps its state when the window crosses into the other layout.
+        let nav = nav.key("nav");
+        let outlet = rect()
+            .key("outlet")
+            .width(if wide { Size::flex(1.) } else { Size::fill() })
+            .height(if wide { Size::fill() } else { Size::flex(1.) })
+            .child(Outlet::<Route>::new());
+
+        let root = rect()
             .native_router()
             .expanded()
             .content(Content::flex())
             .theme_background()
             .theme_color()
             .padding((insets.top, insets.right, insets.bottom, insets.left))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::flex(1.))
-                    .child(Outlet::<Route>::new()),
-            )
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .padding((8., 8., BOTTOM_INSET, 8.))
-                    .background(colors.surface_tertiary)
-                    .border(
-                        Border::new()
-                            .fill(colors.border)
-                            .width(BorderWidth {
-                                top: 1.,
-                                ..Default::default()
-                            })
-                            .alignment(BorderAlignment::Inner),
-                    )
-                    .child(NavTab::new(Route::Pay, "Pay", lucide::qr_code))
-                    .child(NavTab::new(Route::Home, "Wallet", lucide::wallet))
-                    .child(NavTab::new(Route::Transactions, "Activity", lucide::list))
-                    .child(NavTab::new(Route::Settings, "Settings", lucide::settings)),
-            )
+            .on_sized(move |e: Event<SizedEventData>| width.set_if_modified(e.area.width()));
+        if wide {
+            root.horizontal().child(nav).child(outlet)
+        } else {
+            root.child(outlet).child(nav)
+        }
     }
 }
 
@@ -204,14 +244,17 @@ struct NavTab {
     route: Route,
     label: &'static str,
     icon: Bytes,
+    /// A row of the sidebar, rather than a tab of the bottom bar.
+    wide: bool,
 }
 
 impl NavTab {
-    fn new(route: Route, label: &'static str, icon: fn() -> Bytes) -> Self {
+    fn new(route: Route, label: &'static str, icon: fn() -> Bytes, wide: bool) -> Self {
         Self {
             route,
             label,
             icon: icon(),
+            wide,
         }
     }
 }
@@ -241,6 +284,26 @@ impl Component for NavTab {
             colors.text_secondary
         };
         let route = self.route.clone();
+        let go = move |_| {
+            if RouterContext::get().current::<Route>() != route {
+                let _ = RouterContext::get().replace(route.clone());
+            }
+        };
+
+        if self.wide {
+            return rect()
+                .horizontal()
+                .width(Size::fill())
+                .padding((10., 12.))
+                .spacing(12.)
+                .cross_align(Alignment::center())
+                .corner_radius(12.)
+                .maybe(active, |el| el.background(ACCENT.with_a(36)))
+                .cursor(CursorIcon::Pointer)
+                .on_press(go)
+                .child(icon(self.icon.clone(), 20., color))
+                .child(label().font_size(15.).color(color).text(self.label));
+        }
 
         rect()
             .width(Size::flex(1.))
@@ -249,11 +312,7 @@ impl Component for NavTab {
             .padding((6., 0.))
             .corner_radius(12.)
             .cursor(CursorIcon::Pointer)
-            .on_press(move |_| {
-                if RouterContext::get().current::<Route>() != route {
-                    let _ = RouterContext::get().replace(route.clone());
-                }
-            })
+            .on_press(go)
             .child(icon(self.icon.clone(), 22., color))
             .child(label().font_size(12.).color(color).text(self.label))
     }

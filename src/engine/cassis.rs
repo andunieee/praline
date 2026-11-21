@@ -14,7 +14,10 @@ use super::{
     htlc::CdkWallet,
     invoice,
     mints::host_of,
-    store::{Blob, BlobKey, CassisDirection, CassisStatus, CassisTx, CopSessionId, RouteHop, unix_now},
+    store::{
+        Blob, BlobKey, CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSessionId, RouteHop,
+        unix_now,
+    },
 };
 
 /// What paying an invoice would do, for the wallet's payment screen. Everything here comes from
@@ -55,6 +58,14 @@ pub struct PaymentNotes {
     pub memo: Option<String>,
     /// The COP session it is paid in.
     pub cop_session: Option<String>,
+}
+
+/// An invoice the user made to be paid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RequestedPayment {
+    /// The invoice as JSON, for a QR code or the clipboard.
+    pub invoice: String,
+    pub payment_hash: String,
 }
 
 /// An invoice that was paid.
@@ -321,6 +332,39 @@ impl Engine {
         expires_in: Option<u64>,
         peer: Option<String>,
     ) -> Result<Value, String> {
+        let invoice = self.issue_invoice(mint_url, amount_sat, memo, expires_in, peer).await?;
+        serde_json::to_value(&invoice).map_err(|e| e.to_string())
+    }
+
+    /// Make an invoice for `amount_sat` at the mint at `mint_url`, for the user to hand to whoever
+    /// pays them.
+    pub async fn request_payment(
+        &self,
+        mint_url: &str,
+        amount_sat: u64,
+        memo: Option<String>,
+    ) -> Result<RequestedPayment, String> {
+        let invoice = self.issue_invoice(mint_url, amount_sat, memo, None, None).await?;
+        Ok(RequestedPayment {
+            payment_hash: invoice.body.payment_hash.to_string(),
+            invoice: serde_json::to_string(&invoice).map_err(|e| e.to_string())?,
+        })
+    }
+
+    /// Where the payment of the invoice for `payment_hash` is, once a payer has committed to it.
+    pub fn payment_status(&self, payment_hash: &str) -> Option<CassisStatus> {
+        let row = self.0.db.cassis_txes().get(CassisTxHash(payment_hash.to_owned())).ok()??;
+        Some(row.status)
+    }
+
+    async fn issue_invoice(
+        &self,
+        mint_url: &str,
+        amount_sat: u64,
+        memo: Option<String>,
+        expires_in: Option<u64>,
+        peer: Option<String>,
+    ) -> Result<Invoice, String> {
         let (engine, mint_url) = (self.clone(), mint_url.to_owned());
         self.run(async move {
             let network = cassis_network(&mint_url).ok_or("this mint is not on Cassis")?;
@@ -335,7 +379,7 @@ impl Engine {
                 },
             )?;
             // Nothing of the invoice is kept: the metadata brings it back with the payment.
-            let invoice = engine
+            engine
                 .0
                 .node
                 .build_invoice(
@@ -346,8 +390,7 @@ impl Engine {
                     memo,
                     Some(metadata),
                 )
-                .await?;
-            serde_json::to_value(&invoice).map_err(|e| e.to_string())
+                .await
         })
         .await
     }

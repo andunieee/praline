@@ -23,7 +23,7 @@ use cassis_wallet::{Home, Node, NodeConfig};
 use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
-pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
+pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RequestedPayment, normalize_relay};
 pub use mints::{Deposit, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
 pub use transactions::{TxKind, TxStatus, TxView};
 pub use proofs::MintProofs;

@@ -34,7 +34,7 @@ use crate::{
 
 /// What the wallet asks the payer, over the page.
 #[derive(Clone)]
-enum Sheet {
+pub(crate) enum Sheet {
     Pay {
         offer: PaymentOffer,
         memo: Option<String>,
@@ -212,17 +212,8 @@ impl PartialEq for Sheet {
 
 impl Component for SheetView {
     fn render(&self) -> impl IntoElement {
-        let colors = palette();
-        let mut state = self.state;
-        let dismiss = move |_| state.set(None);
-        let card = rect()
-            .vertical()
-            .width(Size::fill())
-            .max_width(Size::px(440.))
-            .padding(20.)
-            .spacing(14.)
-            .corner_radius(20.)
-            .background(colors.surface_secondary);
+        let state = self.state;
+        let card = sheet_card();
 
         match &self.sheet {
             Sheet::Pay { offer, memo } => overlay(
@@ -231,7 +222,7 @@ impl Component for SheetView {
                     memo: memo.clone(),
                     state,
                     peer: self.peer.clone(),
-                    cop_session: self.session.borrow().session().to_owned(),
+                    cop_session: Some(self.session.borrow().session().to_owned()),
                 }),
             ),
             Sheet::Receive { request, mints } => overlay(
@@ -243,28 +234,46 @@ impl Component for SheetView {
                     peer: self.peer.clone(),
                 }),
             ),
-            Sheet::Message(result) => {
-                let (text, color) = match result {
-                    Ok(t) => (t.clone(), POSITIVE),
-                    Err(e) => (e.clone(), NEGATIVE),
-                };
-                overlay(
-                    card.child(notice(text, color))
-                        .child(wide_button("Close").outline().on_press(dismiss)),
-                )
-            }
+            Sheet::Message(result) => overlay(message_card(card, result, state)),
         }
     }
 }
 
+/// The card a sheet's contents sit on.
+pub(crate) fn sheet_card() -> Rect {
+    rect()
+        .vertical()
+        .width(Size::fill())
+        .max_width(Size::px(440.))
+        .padding(20.)
+        .spacing(14.)
+        .corner_radius(20.)
+        .background(palette().surface_secondary)
+}
+
+/// How it went, and a way out.
+pub(crate) fn message_card(
+    card: Rect,
+    result: &Result<String, String>,
+    mut state: State<Option<Sheet>>,
+) -> Rect {
+    let (text, color) = match result {
+        Ok(t) => (t.clone(), POSITIVE),
+        Err(e) => (e.clone(), NEGATIVE),
+    };
+    card.child(notice(text, color))
+        .child(wide_button("Close").outline().on_press(move |_| state.set(None)))
+}
+
 /// The wallet's payment screen: amount and payee from the invoice, never from the page.
 #[derive(PartialEq)]
-struct PayCard {
-    offer: PaymentOffer,
-    memo: Option<String>,
-    state: State<Option<Sheet>>,
-    peer: Option<String>,
-    cop_session: String,
+pub(crate) struct PayCard {
+    pub offer: PaymentOffer,
+    pub memo: Option<String>,
+    pub state: State<Option<Sheet>>,
+    pub peer: Option<String>,
+    /// The COP session it is paid in, when a page asked for it.
+    pub cop_session: Option<String>,
 }
 
 impl Component for PayCard {
@@ -285,7 +294,7 @@ impl Component for PayCard {
             let notes = PaymentNotes {
                 peer: self.peer.clone(),
                 memo: self.memo.clone(),
-                cop_session: Some(self.cop_session.clone()),
+                cop_session: self.cop_session.clone(),
             };
             let current = current.clone();
             move |_| {

@@ -208,7 +208,14 @@ pub fn empty_state(text: &'static str) -> Rect {
 }
 
 pub fn qr_svg(data: &str) -> Option<Bytes> {
-    let code = QrCode::new(data.to_uppercase().as_bytes()).ok()?;
+    // Bech32 reads the same in capitals, which QR codes hold more compactly; anything else, like
+    // a cashu token or a Cassis invoice, is case-sensitive.
+    let lower = data.to_ascii_lowercase();
+    let bech32 = ["lightning:", "lnbc", "lntb", "lnbcrt", "bitcoin:", "bc1", "tb1", "bcrt1"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    let data = if bech32 { data.to_uppercase() } else { data.to_owned() };
+    let code = QrCode::new(data.as_bytes()).ok()?;
     let image = code
         .render::<svg::Color>()
         .quiet_zone(true)

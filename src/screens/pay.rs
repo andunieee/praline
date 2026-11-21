@@ -8,6 +8,12 @@ use freya::{
 use crate::{
     app::Route,
     fmt,
+    screens::{
+        PayCard,
+        Sheet,
+        message_card,
+        sheet_card,
+    },
     state::{
         FlowRequest,
         PendingFlow,
@@ -27,6 +33,8 @@ enum Scanned {
     Token(String),
     /// A Lightning invoice to pay out of a mint.
     Lightning(String),
+    /// A Cassis invoice, which is JSON.
+    Cassis(String),
     /// Anything else: an order (`cop://…` or a web address).
     Order(String),
 }
@@ -37,6 +45,8 @@ fn classify(raw: &str) -> Scanned {
     let bare = lower.strip_prefix("lightning:").unwrap_or(&lower);
     if lower.starts_with("cashu") {
         Scanned::Token(text.to_owned())
+    } else if text.starts_with('{') {
+        Scanned::Cassis(text.to_owned())
     } else if ["lnbc", "lntb", "lnbcrt", "lntbs"].iter().any(|p| bare.starts_with(p)) {
         let skip = if lower.starts_with("lightning:") { "lightning:".len() } else { 0 };
         Scanned::Lightning(text[skip..].to_owned())
@@ -60,6 +70,7 @@ impl Component for PayScreen {
         let mut input = use_state(String::new);
         let mut busy = use_state(|| false);
         let mut message = use_state(|| None::<Result<String, String>>);
+        let mut sheet = use_state(|| None::<Sheet>);
 
         let open = {
             let engine = engine.clone();
@@ -97,6 +108,27 @@ impl Component for PayScreen {
                                         }
                                         None => message.set(Some(Err("Add a mint first.".into()))),
                                     }
+                                }
+                                Err(e) => message.set(Some(Err(e))),
+                            }
+                            busy.set(false);
+                        });
+                    }
+                    Scanned::Cassis(text) => {
+                        let invoice = match serde_json::from_str(&text) {
+                            Ok(invoice) => invoice,
+                            Err(e) => {
+                                message.set(Some(Err(format!("not a Cassis invoice: {e}"))));
+                                return;
+                            }
+                        };
+                        busy.set(true);
+                        let engine = engine.clone();
+                        spawn(async move {
+                            match engine.offer(invoice).await {
+                                Ok(offer) => {
+                                    input.set(String::new());
+                                    sheet.set(Some(Sheet::Pay { offer, memo: None }));
                                 }
                                 Err(e) => message.set(Some(Err(e))),
                             }
@@ -223,7 +255,7 @@ impl Component for PayScreen {
                         label()
                             .color(palette().text_secondary)
                             .text_align(TextAlign::Center)
-                            .text("Scan an order, or paste a cop:// address, a web address, a Lightning invoice or a cashu token."),
+                            .text("Scan an order, or paste a cop:// address, a web address, a Cassis or Lightning invoice or a cashu token."),
                     )
                     .child(
                         Input::new(input)
@@ -271,5 +303,17 @@ impl Component for PayScreen {
                         ))
                     }),
             )
+            .maybe_child(sheet.read().clone().map(|s| match s {
+                Sheet::Pay { offer, memo } => overlay(sheet_card().child(PayCard {
+                    offer,
+                    memo,
+                    state: sheet,
+                    peer: None,
+                    cop_session: None,
+                })),
+                Sheet::Message(result) => overlay(message_card(sheet_card(), &result, sheet)),
+                // Only a page offers money.
+                Sheet::Receive { .. } => rect(),
+            }))
     }
 }
