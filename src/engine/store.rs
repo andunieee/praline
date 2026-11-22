@@ -221,6 +221,7 @@ const KEYS: &str = "keys";
 const TX: &str = "tx";
 const SAGA: &str = "saga";
 const COUNTER: &str = "counter";
+const DERIVATION_COUNTER: &str = "derivation_counter";
 const P2PK: &str = "p2pk";
 const KV: &str = "kv";
 
@@ -404,6 +405,12 @@ impl WalletDatabase<Error> for CdkStore {
         let id = keyset_id.to_string();
         let next = self.get::<u32>(COUNTER, &id)?.unwrap_or(0) + count;
         self.put(COUNTER, &id, "", &next)?;
+        Ok(next)
+    }
+
+    async fn increment_derivation_counter(&self, namespace: &str, count: u32) -> Result<u32, Error> {
+        let next = self.get::<u32>(DERIVATION_COUNTER, namespace)?.unwrap_or(0) + count;
+        self.put(DERIVATION_COUNTER, namespace, "", &next)?;
         Ok(next)
     }
 

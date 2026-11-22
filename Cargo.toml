@@ -21,10 +21,10 @@ log = "0.4"
 freya-hypereffect = { path = "../freya-hypereffect" }
 freya-cop = "0.1.0"
 hypereffect = { path = "../hypereffect/rust/hypereffect" }
-cassis-core = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", features = ["cashu"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", default-features = false, features = ["cashu"] }
-cdk = { version = "0.17.3", default-features = false, features = ["wallet"] }
+cassis-core = { path = "../cassis/cassis-core" }
+cassis-networks = { path = "../cassis/cassis-networks", features = ["cashu"] }
+cassis-wallet = { path = "../cassis/cassis-wallet", default-features = false, features = ["cashu"] }
+cdk = { git = "https://github.com/cashubtc/cdk", rev = "e133ed83e095f7d490478c2330bb1cf0e1617efa", default-features = false, features = ["wallet"] }
 orangedb = "0.3.0"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 serde = { version = "1", features = ["derive"] }

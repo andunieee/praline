@@ -14,11 +14,10 @@ use cassis_core::{
 };
 use cassis_networks::cashu::{
     HtlcTerms, cashu_key, decode_proofs, encode_proofs, htlc_amount_sat, outgoing_state,
-    sign_refund, verify_htlc_proofs,
+    verify_htlc_proofs,
 };
 use cdk::{
     Amount,
-    amount::SplitTarget,
     nuts::{SecretKey, nut07::CheckStateRequest},
     secp256k1::hashes::{Hash, sha256},
     wallet::{ReceiveOptions, SendOptions, Wallet},
@@ -109,17 +108,22 @@ impl OutgoingHtlcs for CdkWallet {
         outgoing_state(&proofs, self.states(&proofs).await?)
     }
 
+    /// Received back like any proofs: with no preimage, the wallet takes the refund path, signed
+    /// with the refund key, which the mint opens once the locktime has passed.
     async fn refund_outgoing(&self, htlc: &Htlc) -> Result<(), NetworkError> {
-        let (mut proofs, _) = decode_proofs(&htlc.descriptor)?;
-        for proof in &mut proofs {
-            sign_refund(proof, &self.refund_key)?;
+        let (proofs, _) = decode_proofs(&htlc.descriptor)?;
+        let options = ReceiveOptions {
+            p2pk_signing_keys: vec![self.refund_key.clone()],
+            ..Default::default()
+        };
+        match self.wallet.receive_proofs(proofs.clone(), options, None, None).await {
+            Ok(_) => Ok(()),
+            // An earlier attempt whose answer was lost refunded them.
+            Err(error) => match self.states(&proofs).await.and_then(|s| outgoing_state(&proofs, s)) {
+                Ok(OutgoingState::Refunded) => Ok(()),
+                _ => Err(failed(error)),
+            },
         }
-        // The swap sends the proofs as they are, witness included.
-        self.wallet
-            .swap(None, SplitTarget::None, proofs, None, false, false)
-            .await
-            .map(|_| ())
-            .map_err(failed)
     }
 }
 
@@ -137,7 +141,7 @@ impl HtlcFunder for CdkWallet {
         };
         // The receiver pays the mint's input fee when claiming: lock enough for it to still net
         // the amount.
-        let keyset = self.wallet.fetch_active_keyset().await.map_err(failed)?;
+        let keyset = self.wallet.active_keyset().await.map_err(failed)?;
         let amount_sat = htlc_amount_sat(sats_for_msat(request.amount_msat), keyset.input_fee_ppk);
         let options = SendOptions {
             conditions: Some(terms.conditions()?),
@@ -149,7 +153,14 @@ impl HtlcFunder for CdkWallet {
             .await
             .map_err(failed)?;
         let token = prepared.confirm(None).await.map_err(failed)?;
-        let keysets = self.wallet.load_mint_keysets().await.map_err(failed)?;
+        // Known to the wallet since it made the token.
+        let keysets = self
+            .wallet
+            .localstore
+            .get_mint_keysets(self.wallet.mint_url.clone())
+            .await
+            .map_err(failed)?
+            .unwrap_or_default();
         let proofs = token.proofs(&keysets).map_err(failed)?;
         encode_proofs(&proofs, *receiver)
     }
