@@ -20,6 +20,7 @@ async-channel = "2"
 log = "0.4"
 freya-hypereffect = { path = "../freya-hypereffect" }
 freya-cop = "0.1.0"
+iroh = "1.0.3"
 hypereffect = { path = "../hypereffect/rust/hypereffect" }
 cassis-core = { path = "../cassis/cassis-core" }
 cassis-networks = { path = "../cassis/cassis-networks", features = ["cashu"] }

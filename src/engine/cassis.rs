@@ -60,14 +60,6 @@ pub struct PaymentNotes {
     pub cop_session: Option<String>,
 }
 
-/// An invoice the user made to be paid.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RequestedPayment {
-    /// The invoice as JSON, for a QR code or the clipboard.
-    pub invoice: String,
-    pub payment_hash: String,
-}
-
 /// An invoice that was paid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaidInvoice {
@@ -336,28 +328,14 @@ impl Engine {
         serde_json::to_value(&invoice).map_err(|e| e.to_string())
     }
 
-    /// Make an invoice for `amount_sat` at the mint at `mint_url`, for the user to hand to whoever
-    /// pays them.
-    pub async fn request_payment(
-        &self,
-        mint_url: &str,
-        amount_sat: u64,
-        memo: Option<String>,
-    ) -> Result<RequestedPayment, String> {
-        let invoice = self.issue_invoice(mint_url, amount_sat, memo, None, None).await?;
-        Ok(RequestedPayment {
-            payment_hash: invoice.body.payment_hash.to_string(),
-            invoice: serde_json::to_string(&invoice).map_err(|e| e.to_string())?,
-        })
-    }
-
     /// Where the payment of the invoice for `payment_hash` is, once a payer has committed to it.
     pub fn payment_status(&self, payment_hash: &str) -> Option<CassisStatus> {
         let row = self.0.db.cassis_txes().get(CassisTxHash(payment_hash.to_owned())).ok()??;
         Some(row.status)
     }
 
-    async fn issue_invoice(
+    /// Make an invoice for `amount_sat` at the mint at `mint_url`.
+    pub(super) async fn issue_invoice(
         &self,
         mint_url: &str,
         amount_sat: u64,

@@ -6562,6 +6562,7 @@ dependencies = [
  "freya-winit",
  "getrandom 0.3.4",
  "hypereffect",
+ "iroh",
  "jni 0.22.4",
  "log",
  "lowercase-hex",

@@ -8,6 +8,7 @@ mod cassis;
 mod htlc;
 mod invoice;
 mod mints;
+mod portal;
 mod proofs;
 pub mod store;
 mod transactions;
@@ -23,9 +24,10 @@ use cassis_wallet::{Home, Node, NodeConfig};
 use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
-pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RequestedPayment, normalize_relay};
+pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
 pub use mints::{Deposit, DepositState, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
 pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
+pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
 
 /// A handle to the wallet. Cheap to clone.
@@ -47,6 +49,10 @@ struct Inner {
     cassis_mints: Mutex<HashSet<String>>,
     /// Held while a deposit is asked about, by quote, so that it is minted once.
     deposit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The endpoint of the payment portal, once bound, see [`portal`].
+    portal: tokio::sync::OnceCell<iroh::Endpoint>,
+    /// The invoices the portal issued for each link of the receive screen, by its request.
+    link_invoices: Mutex<HashMap<String, Vec<portal::LinkInvoice>>>,
     /// Told when the wallet changed on its own, see [`Engine::changes`].
     changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
 }
@@ -58,6 +64,10 @@ impl Inner {
 
     fn deposit_locks(&self) -> MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
         self.deposit_locks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn link_invoices(&self) -> MutexGuard<'_, HashMap<String, Vec<portal::LinkInvoice>>> {
+        self.link_invoices.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -111,11 +121,14 @@ impl Engine {
             wallets: Mutex::default(),
             cassis_mints: Mutex::default(),
             deposit_locks: Mutex::default(),
+            portal: tokio::sync::OnceCell::new(),
+            link_invoices: Mutex::default(),
             // One is enough: what changed is read again whole.
             changes: async_channel::bounded(1),
         }));
         engine.0.node.set_preimage_releaser(invoice::releaser(&engine.0));
         engine.run_blocking(engine.clone().reopen_networks());
+        engine.0.runtime.spawn(engine.clone().open_portal());
         engine.spawn_upkeep();
         Ok(engine)
     }
@@ -267,6 +280,87 @@ mod tests {
                 DepositState::Expired => panic!("the invoice expired"),
             }
         }
+    }
+
+    /// One fresh wallet pays another through the links of its portal: a simple one, then one
+    /// whose page asks for the amount. Both are funded at the test mint.
+    #[test]
+    #[ignore = "needs the network"]
+    fn portal_smoke() {
+        use freya_cop::{CopEvent, CopSession, CopUri};
+        use freya_hypereffect::HyperHost;
+
+        let start = |name: &str| {
+            let dir = std::env::temp_dir().join(format!("praline-{name}-{}", store::unix_now()));
+            let engine = Engine::start(&dir).expect("start");
+            let mint = engine
+                .run_blocking(engine.add_mint("https://testnut.cashudevkit.org"))
+                .expect("add mint");
+            (engine, mint.url, dir)
+        };
+        let (payee, payee_mint, payee_dir) = start("payee");
+        let (payer, payer_mint, payer_dir) = start("payer");
+        let deposit = payer.run_blocking(payer.start_deposit(&payer_mint, 500)).unwrap();
+        wait_for_deposit(&payer, &payer_mint, &deposit.quote_id);
+
+        // Pay the first invoice the link's flow sends, doing `act` to the page until it does.
+        let pay_link = |amount: Option<u64>, act: &dyn Fn(&mut CopSession)| -> u64 {
+            let link = payee
+                .run_blocking(payee.receive_link(&payee_mint, amount, Some("A test".into())))
+                .expect("link");
+            println!("link {}", link.uri);
+            let mut session =
+                CopSession::open(&payer.handle(), CopUri::parse(&link.uri).unwrap(), None, None);
+            let incoming = session.incoming();
+            let offer = 'wait: {
+                for _ in 0..120 {
+                    act(&mut session);
+                    let next = payer.run_blocking(async {
+                        tokio::time::timeout(std::time::Duration::from_millis(500), incoming.recv())
+                            .await
+                    });
+                    if let Ok(Ok(event)) = next {
+                        session.handle(event);
+                        for event in session.take_events() {
+                            match event {
+                                CopEvent::Invoice(offer) => break 'wait offer,
+                                CopEvent::Closed(reason) => panic!("closed: {reason:?}"),
+                                CopEvent::InvoiceRequest(_) => {}
+                            }
+                        }
+                    }
+                }
+                panic!("no invoice came");
+            };
+            let offer = payer.run_blocking(payer.offer(offer.invoice)).expect("offer");
+            payer
+                .run_blocking(payer.pay(&offer, &payer_mint, PaymentNotes::default()))
+                .expect("pay");
+            for _ in 0..30 {
+                payee.run_blocking(payee.reconcile_cassis());
+                let paid = payee.link_invoices(&link.request).into_iter().find(|invoice| {
+                    payee.payment_status(&invoice.payment_hash) == Some(store::CassisStatus::Done)
+                });
+                if let Some(invoice) = paid {
+                    return invoice.amount_sat;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            panic!("the payee never got the payment");
+        };
+
+        assert_eq!(pay_link(Some(21), &|_| {}), 21);
+        let asked = std::cell::Cell::new(false);
+        let received = pay_link(None, &|session| {
+            if !asked.get() && find(&session.tree(), "continue") {
+                session.write("pay.amount", "13".into());
+                session.act("continue", "onPress");
+                asked.set(true);
+            }
+        });
+        assert_eq!(received, 13);
+        let _ = std::fs::remove_dir_all(payee_dir);
+        let _ = std::fs::remove_dir_all(payer_dir);
     }
 
     fn find(tree: &[hypereffect::client::ResolvedTree], id: &str) -> bool {

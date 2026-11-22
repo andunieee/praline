@@ -6,7 +6,7 @@ use freya::{
 };
 
 use crate::{
-    engine::{RequestedPayment, store::CassisStatus},
+    engine::{ReceiveLink, store::CassisStatus},
     fmt,
     ui::*,
 };
@@ -16,12 +16,17 @@ const PRESETS: &[u64] = &[100, 1_000, 5_000, 21_000];
 #[derive(Clone, PartialEq)]
 enum Stage {
     Asking,
-    Waiting(RequestedPayment, u64),
+    /// The link, and the amount it asks for: `None` if the payer chooses it.
+    Waiting(ReceiveLink, Option<u64>),
     Done(u64),
     Failed(String),
 }
 
-/// Cassis in: an invoice at one of the mints, for whoever pays the user.
+/// Cassis in: a `cop://` link to the wallet's own payment portal, which gives whoever pays the
+/// user an invoice at one of the mints.
+///
+/// TODO: a second way to receive, a gateway invoice, when a gateway and a preimage server are set
+/// in the settings; see [`crate::engine`]'s portal.
 #[derive(PartialEq)]
 pub struct ReceiveScreen;
 
@@ -31,6 +36,8 @@ impl Component for ReceiveScreen {
         let refresh = use_refresh();
         let amount = use_state(|| 0u64);
         let memo = use_state(String::new);
+        // Whether the payer chooses the amount, and the page of the link asks them for it.
+        let mut payer_chooses = use_state(|| false);
         let mut chosen = use_state(|| 0usize);
         let mut stage = use_state(|| Stage::Asking);
         let mut busy = use_state(|| false);
@@ -56,37 +63,35 @@ impl Component for ReceiveScreen {
             let (engine, current) = (engine.clone(), current.clone());
             move |_| {
                 let Some(mint) = current.clone() else { return };
-                if amount() == 0 || busy() {
+                let sats = (!payer_chooses()).then(|| amount());
+                if sats == Some(0) || busy() {
                     return;
                 }
                 busy.set(true);
                 let engine = engine.clone();
-                let (sats, note) = (amount(), memo.read().trim().to_owned());
+                let note = memo.read().trim().to_owned();
                 let note = (!note.is_empty()).then_some(note);
                 spawn(async move {
-                    match engine.request_payment(&mint.url, sats, note).await {
-                        Ok(requested) => {
-                            let hash = requested.payment_hash.clone();
-                            stage.set(Stage::Waiting(requested, sats));
+                    match engine.receive_link(&mint.url, sats, note).await {
+                        Ok(link) => {
+                            let request = link.request.clone();
+                            stage.set(Stage::Waiting(link, sats));
                             busy.set(false);
-                            // The payment is recorded when the payer commits to it, and done once
-                            // the wallet has claimed it.
+                            // Each payer who opens the link gets an invoice of their own: the first
+                            // one paid is what was received. A payment is recorded when the payer
+                            // commits to it, and done once the wallet has claimed it.
                             loop {
                                 async_io::Timer::after(Duration::from_secs(2)).await;
                                 if !matches!(*stage.read(), Stage::Waiting(..)) {
                                     return;
                                 }
-                                match engine.payment_status(&hash) {
-                                    Some(CassisStatus::Done) => {
-                                        bump(refresh);
-                                        stage.set(Stage::Done(sats));
-                                        return;
-                                    }
-                                    Some(CassisStatus::Failed) => {
-                                        stage.set(Stage::Failed("The payment failed.".into()));
-                                        return;
-                                    }
-                                    _ => {}
+                                let paid = engine.link_invoices(&request).into_iter().find(|invoice| {
+                                    engine.payment_status(&invoice.payment_hash) == Some(CassisStatus::Done)
+                                });
+                                if let Some(invoice) = paid {
+                                    bump(refresh);
+                                    stage.set(Stage::Done(invoice.amount_sat));
+                                    return;
                                 }
                             }
                         }
@@ -106,12 +111,38 @@ impl Component for ReceiveScreen {
             }
             (Stage::Asking, Some(list)) => {
                 let colors = palette();
+                let mode = |text: &'static str, chooses: bool| {
+                    rect()
+                        .width(Size::flex(1.))
+                        .padding((10., 12.))
+                        .corner_radius(12.)
+                        .main_align(Alignment::center())
+                        .cross_align(Alignment::center())
+                        .background(if payer_chooses() == chooses {
+                            ACCENT.with_a(40)
+                        } else {
+                            colors.surface_tertiary
+                        })
+                        .cursor(CursorIcon::Pointer)
+                        .on_press(move |_| payer_chooses.set(chooses))
+                        .child(label().max_lines(1).text(text))
+                };
                 rect()
                     .width(Size::fill())
                     .spacing(16.)
-                    .child(AmountKeypad {
-                        amount,
-                        presets: PRESETS,
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .direction(Direction::Horizontal)
+                            .spacing(8.)
+                            .child(mode("Set the amount", false))
+                            .child(mode("Payer chooses", true)),
+                    )
+                    .maybe(!payer_chooses(), |el| {
+                        el.child(AmountKeypad {
+                            amount,
+                            presets: PRESETS,
+                        })
                     })
                     .child(
                         Input::new(memo)
@@ -143,14 +174,14 @@ impl Component for ReceiveScreen {
                         )
                     })
                     .child(
-                        wide_button(if busy() { "Making the invoice…" } else { "Create invoice" })
+                        wide_button(if busy() { "Making the link…" } else { "Create link" })
                             .filled()
-                            .enabled(amount() > 0 && current.is_some() && !busy())
+                            .enabled((payer_chooses() || amount() > 0) && current.is_some() && !busy())
                             .on_press(create),
                     )
                     .into_element()
             }
-            (Stage::Waiting(requested, sats), _) => rect()
+            (Stage::Waiting(link, sats), _) => rect()
                 .width(Size::fill())
                 .spacing(16.)
                 .cross_align(Alignment::center())
@@ -158,11 +189,15 @@ impl Component for ReceiveScreen {
                     label()
                         .font_size(28.)
                         .font_weight(FontWeight::BOLD)
-                        .text(fmt::sats(sats)),
+                        .text(sats.map_or("Any amount".to_owned(), fmt::sats)),
                 )
-                .child(QrCard {
-                    data: requested.invoice,
-                })
+                .child(QrCard { data: link.uri })
+                .child(
+                    label()
+                        .font_size(13.)
+                        .color(palette().text_secondary)
+                        .text("Keep the app open until you are paid: the link is answered from here."),
+                )
                 .child(
                     wide_button("Cancel")
                         .flat()
