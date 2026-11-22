@@ -149,6 +149,7 @@ impl Engine {
     fn spawn_upkeep(&self) {
         let engine = self.clone();
         self.0.runtime.spawn(async move {
+            engine.discard_failed_receives().await;
             loop {
                 engine.upkeep().await;
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -158,6 +159,27 @@ impl Engine {
 
     async fn upkeep(&self) {
         self.reconcile_cassis().await;
+    }
+
+    /// Clear what receives that never reached their mint left behind, see
+    /// [`htlc::discard_failed_receives`]. Those of the last minute may still be under way.
+    async fn discard_failed_receives(&self) {
+        let urls = cdk::cdk_database::WalletDatabase::get_mints(&self.0.store)
+            .await
+            .unwrap_or_default()
+            .into_keys()
+            .map(|url| url.to_string());
+        let settled = store::unix_now().saturating_sub(60);
+        for url in urls {
+            let Ok(wallet) = self.wallet(url.trim_end_matches('/')) else {
+                continue;
+            };
+            match htlc::discard_failed_receives(&wallet, |saga, _| saga.updated_at < settled).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("discarded {n} failed receives at {url}"),
+                Err(error) => tracing::warn!("discarding failed receives at {url}: {error}"),
+            }
+        }
     }
 }
 

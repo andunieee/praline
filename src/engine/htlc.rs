@@ -5,7 +5,7 @@
 //! this wallet has. Paying it, the wallet claims the HTLCs payers lock to it the same way. No
 //! ecash is ever moved to a wallet of Cassis's.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use async_trait::async_trait;
 use cassis_core::{
@@ -18,9 +18,12 @@ use cassis_networks::cashu::{
 };
 use cdk::{
     Amount,
-    nuts::{SecretKey, nut07::CheckStateRequest},
+    nuts::{HTLCWitness, PublicKey, SecretKey, State, Witness, nut07::CheckStateRequest},
     secp256k1::hashes::{Hash, sha256},
-    wallet::{ReceiveOptions, SendOptions, Wallet},
+    wallet::{
+        ReceiveOptions, SendOptions, Wallet,
+        types::{Transaction, TransactionId, TransactionStatus, WalletSaga, WalletSagaState},
+    },
 };
 
 use super::transactions::cassis_metadata;
@@ -93,6 +96,80 @@ impl CdkWallet {
         }
         Ok(response.states)
     }
+
+    /// Drop what the failed receives of `proofs` left behind, so a retry does not add to it.
+    /// The settle loop retries one HTLC at a time, so none of them is still under way.
+    async fn discard_attempts(&self, proofs: &[cdk::nuts::Proof]) {
+        let Ok(ys) = proofs.iter().map(|proof| proof.y()).collect::<Result<HashSet<_>, _>>() else {
+            return;
+        };
+        let same_inputs = |_: &WalletSaga, tx: &Transaction| tx.ys.iter().copied().collect::<HashSet<_>>() == ys;
+        if let Err(error) = discard_failed_receives(&self.wallet, same_inputs).await {
+            tracing::warn!("discarding failed receives at {}: {error}", self.wallet.mint_url);
+        }
+    }
+}
+
+/// Undo the receives of `wallet` that never reached the mint, of those `which` takes: their
+/// saga, their pending transaction, and the input proofs they stored. cdk keeps these after an
+/// error it cannot read in case the mint swapped the proofs after all, and nothing ever clears
+/// them; a receive retried every few seconds piles them up. Inputs the mint still shows unspent
+/// were never swapped, so no ecash goes with them. Returns how many were undone.
+pub(crate) async fn discard_failed_receives(
+    wallet: &Wallet,
+    which: impl Fn(&WalletSaga, &Transaction) -> bool,
+) -> Result<usize, cdk::Error> {
+    let store = &wallet.localstore;
+    let mut attempts = Vec::new();
+    for saga in store.get_incomplete_sagas().await? {
+        if saga.mint_url != wallet.mint_url || !matches!(saga.state, WalletSagaState::Receive(_)) {
+            continue;
+        }
+        // The receive's transaction lists its inputs.
+        let Some(tx) = store.get_transaction(TransactionId::from_saga_id(saga.id)).await? else {
+            continue;
+        };
+        if tx.status == TransactionStatus::Pending && !tx.ys.is_empty() && which(&saga, &tx) {
+            attempts.push((saga, tx));
+        }
+    }
+    if attempts.is_empty() {
+        return Ok(0);
+    }
+
+    let ys: Vec<PublicKey> = attempts
+        .iter()
+        .flat_map(|(_, tx)| tx.ys.iter().copied())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut unspent = HashSet::new();
+    for chunk in ys.chunks(100) {
+        let response = wallet
+            .mint_connector()
+            .post_check_state(CheckStateRequest { ys: chunk.to_vec() })
+            .await?;
+        unspent.extend(response.states.into_iter().filter(|s| s.state == State::Unspent).map(|s| s.y));
+    }
+
+    let mut discarded = 0;
+    for (saga, tx) in attempts {
+        if !tx.ys.iter().all(|y| unspent.contains(y)) {
+            continue;
+        }
+        let stored: Vec<PublicKey> = store
+            .get_proofs_by_ys(tx.ys.clone())
+            .await?
+            .into_iter()
+            .filter(|p| p.used_by_operation == Some(saga.id))
+            .map(|p| p.y)
+            .collect();
+        store.update_proofs(Vec::new(), stored).await?;
+        store.remove_transaction(tx.id()).await?;
+        store.delete_saga(&saga.id).await?;
+        discarded += 1;
+    }
+    Ok(discarded)
 }
 
 fn failed(error: impl std::fmt::Display) -> NetworkError {
@@ -113,7 +190,12 @@ impl OutgoingHtlcs for CdkWallet {
     /// Received back like any proofs: with no preimage, the wallet takes the refund path, signed
     /// with the refund key, which the mint opens once the locktime has passed.
     async fn refund_outgoing(&self, htlc: &Htlc) -> Result<(), NetworkError> {
-        let (proofs, _) = decode_proofs(&htlc.descriptor)?;
+        let (mut proofs, _) = decode_proofs(&htlc.descriptor)?;
+        // The signature goes in an HTLC witness with no preimage: cdk would put it in a P2PK
+        // one, which mints on cdk 0.18 refuse for HTLCs ("Secret is not a HTLC secret").
+        for proof in &mut proofs {
+            proof.witness = Some(Witness::HTLCWitness(HTLCWitness::default()));
+        }
         let options = ReceiveOptions {
             p2pk_signing_keys: vec![self.refund_key.clone()],
             metadata: cassis_metadata(htlc.payment_hash),
@@ -124,7 +206,10 @@ impl OutgoingHtlcs for CdkWallet {
             // An earlier attempt whose answer was lost refunded them.
             Err(error) => match self.states(&proofs).await.and_then(|s| outgoing_state(&proofs, s)) {
                 Ok(OutgoingState::Refunded) => Ok(()),
-                _ => Err(failed(error)),
+                _ => {
+                    self.discard_attempts(&proofs).await;
+                    Err(failed(error))
+                }
             },
         }
     }
@@ -215,7 +300,10 @@ impl HtlcReceiver for CdkWallet {
             // An earlier attempt whose answer was lost claimed them.
             Err(error) => match self.states(&proofs).await.and_then(|s| outgoing_state(&proofs, s)) {
                 Ok(OutgoingState::Claimed(revealed)) if revealed == preimage => Ok(()),
-                _ => Err(failed(error)),
+                _ => {
+                    self.discard_attempts(&proofs).await;
+                    Err(failed(error))
+                }
             },
         }
     }
