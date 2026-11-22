@@ -18,7 +18,7 @@ impl Component for TransactionsScreen {
             }
         });
 
-        let body: Element = match &*txs.state() {
+        let body: Element = match &*txs.state().read() {
             FutureState::Fulfilled(Ok(list)) if list.is_empty() => {
                 empty_state("No transactions yet.").into_element()
             }

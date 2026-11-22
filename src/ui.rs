@@ -291,7 +291,6 @@ impl Component for QrCard {
                     .cursor(CursorIcon::Pointer)
                     .on_press(move |_| {
                         let _ = Clipboard::set(data.clone());
-                        let _ = Clipboard::set_primary(data.clone());
                         copied.set(true);
                     })
                     .child(

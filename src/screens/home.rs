@@ -30,7 +30,7 @@ impl Component for HomeScreen {
             }
         });
 
-        let body: Element = match &*mints.state() {
+        let body: Element = match &*mints.state().read() {
             FutureState::Fulfilled(Ok(list)) => {
                 let order: Vec<String> = list.iter().map(|m| m.url.clone()).collect();
                 rect()

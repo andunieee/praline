@@ -46,7 +46,7 @@ impl Component for ReceiveScreen {
                 }
             }
         });
-        let list = match &*mints.state() {
+        let list = match &*mints.state().read() {
             FutureState::Fulfilled(Ok(list)) => Some(list.clone()),
             _ => None,
         };

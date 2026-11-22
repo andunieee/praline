@@ -46,7 +46,7 @@ impl Component for MintScreen {
             }
         });
 
-        let body: Element = match &*data.state() {
+        let body: Element = match &*data.state().read() {
             FutureState::Fulfilled(Ok((summary, txs, proofs))) => {
                 rect()
                     .width(Size::fill())
@@ -88,7 +88,7 @@ impl Component for MintScreen {
             _ => loading().into_element(),
         };
 
-        let title = match &*data.state() {
+        let title = match &*data.state().read() {
             FutureState::Fulfilled(Ok((summary, _, _))) => summary.host.clone(),
             _ => "Mint".to_owned(),
         };

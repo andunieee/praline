@@ -34,7 +34,7 @@ impl Component for TransactionScreen {
             }
         });
 
-        let body: Element = match &*detail.state() {
+        let body: Element = match &*detail.state().read() {
             FutureState::Fulfilled(Ok(detail)) => details(detail, pending_flow).into_element(),
             FutureState::Fulfilled(Err(error)) => notice(error.clone(), NEGATIVE).into_element(),
             _ => loading().into_element(),

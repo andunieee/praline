@@ -5,13 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
-freya = { path = "../freya/crates/freya", features = [
+freya = { version = "0.6.0-alpha.1", features = [
   "router",
   "material-design",
   "icons-lucide",
   "engine",
 ] }
-freya-winit = { path = "../freya/crates/freya-winit" }
+freya-winit = "0.6.0-alpha.1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rqrr = { version = "0.11", default-features = false }
 getrandom = "0.3"
@@ -53,27 +53,8 @@ crate-type = ["cdylib", "rlib"]
 name = "praline"
 path = "src/main.rs"
 
-# freya-cop from crates.io must share the local freya (Linux primary clipboard) and hypereffect
+# freya-cop from crates.io must share the local hypereffect
 [patch.crates-io]
-freya = { path = "../freya/crates/freya" }
-freya-core = { path = "../freya/crates/freya-core" }
-freya-components = { path = "../freya/crates/freya-components" }
-freya-winit = { path = "../freya/crates/freya-winit" }
-freya-clipboard = { path = "../freya/crates/freya-clipboard" }
-freya-edit = { path = "../freya/crates/freya-edit" }
-freya-engine = { path = "../freya/crates/freya-engine" }
-freya-icons = { path = "../freya/crates/freya-icons" }
-freya-router = { path = "../freya/crates/freya-router" }
-freya-material-design = { path = "../freya/crates/freya-material-design" }
-freya-animation = { path = "../freya/crates/freya-animation" }
-freya-sdk = { path = "../freya/crates/freya-sdk" }
-freya-android = { path = "../freya/crates/freya-android" }
-torin = { path = "../freya/crates/torin" }
-ragnarok = { path = "../freya/crates/ragnarok" }
-tiny-cache = { path = "../freya/crates/tiny-cache" }
-tiny-diff = { path = "../freya/crates/tiny-diff" }
-tiny-notify = { path = "../freya/crates/tiny-notify" }
-pathgraph = { path = "../freya/crates/pathgraph" }
 freya-hypereffect = { path = "../freya-hypereffect" }
 freya-cop = { path = "../freya-cop" }
 hypereffect = { path = "../hypereffect/rust/hypereffect" }
