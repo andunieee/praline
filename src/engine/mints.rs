@@ -11,7 +11,9 @@ use cdk::{
 
 use super::{
     Engine,
-    store::{Blob, BlobKey},
+    htlc::{refund_key, refundable_with, token_payment_hash},
+    store::{Blob, BlobKey, CassisDirection, CassisTxHash},
+    transactions::cassis_metadata,
 };
 
 const MINT_ORDER_KEY: &str = "setting/mint_order";
@@ -512,6 +514,10 @@ impl Engine {
 
     /// Redeem a token, adding its mint if the wallet does not know it. Returns the mint's URL and
     /// the sats received.
+    ///
+    /// A token whose proofs are locked in an HTLC is the pending token of a payment: once its
+    /// locktime has passed, it is refunded with the wallet's refund key, and the receive is tied
+    /// to the Cassis payment that funded it.
     pub async fn receive_token(&self, token: &str) -> Result<(String, u64), String> {
         let token = token.trim().to_owned();
         let parsed = Token::from_str(&token).map_err(|e| format!("not a cashu token: {e}"))?;
@@ -523,9 +529,29 @@ impl Engine {
         let (engine, mint) = (self.clone(), url.clone());
         let received = self
             .run(async move {
+                let key = refund_key(&engine.0.seed);
+                let mut options = ReceiveOptions::default();
+                if refundable_with(&parsed, &key) {
+                    options.p2pk_signing_keys = vec![key];
+                }
+                if let Some(hash) = token_payment_hash(&parsed) {
+                    let payment = engine
+                        .0
+                        .db
+                        .cassis_txes()
+                        .get(CassisTxHash(hash.clone()))
+                        .ok()
+                        .flatten()
+                        .is_some_and(|row| {
+                            row.direction == CassisDirection::Sent && row.mint_url == mint
+                        });
+                    if payment {
+                        options.metadata = cassis_metadata(hash);
+                    }
+                }
                 engine
                     .wallet(&mint)?
-                    .receive(&token, ReceiveOptions::default())
+                    .receive(&token, options)
                     .await
                     .map_err(|e| e.to_string())
             })

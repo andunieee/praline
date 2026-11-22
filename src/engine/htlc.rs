@@ -18,7 +18,10 @@ use cassis_networks::cashu::{
 };
 use cdk::{
     Amount,
-    nuts::{HTLCWitness, PublicKey, SecretKey, State, Witness, nut07::CheckStateRequest},
+    nuts::{
+        HTLCWitness, PublicKey, SecretKey, SpendingConditions, State, Token, Witness,
+        nut07::CheckStateRequest,
+    },
     secp256k1::hashes::{Hash, sha256},
     wallet::{
         ReceiveOptions, SendOptions, Wallet,
@@ -49,6 +52,42 @@ fn derive_key(seed: &[u8; 64], tag: &[u8]) -> SecretKey {
     key
 }
 
+/// The key the HTLCs this wallet funded can be refunded with.
+pub(crate) fn refund_key(seed: &[u8; 64]) -> SecretKey {
+    derive_key(seed, REFUND_KEY_TAG)
+}
+
+/// The payment hash a token was locked for, from the `data` of its HTLC proofs: the hash the
+/// payment's preimage is checked against, which is also the id of the Cassis payment that funded
+/// it. `None` unless every HTLC proof of the token agrees on one.
+pub(crate) fn token_payment_hash(token: &Token) -> Option<String> {
+    let mut hash = None;
+    for conditions in token.spending_conditions().ok()? {
+        let SpendingConditions::HTLCConditions { data, .. } = conditions else {
+            continue;
+        };
+        let data = data.to_string();
+        match &hash {
+            Some(known) if *known != data => return None,
+            Some(_) => {}
+            None => hash = Some(data),
+        }
+    }
+    hash
+}
+
+/// Whether `key` is one of the refund keys of an HTLC in `token`: the only key that can take the
+/// token back once its locktime has passed.
+pub(crate) fn refundable_with(token: &Token, key: &SecretKey) -> bool {
+    let key = key.public_key();
+    token.spending_conditions().is_ok_and(|conditions| {
+        conditions.iter().any(|conditions| {
+            matches!(conditions, SpendingConditions::HTLCConditions { .. })
+                && conditions.refund_keys().is_some_and(|keys| keys.contains(&key))
+        })
+    })
+}
+
 pub(crate) struct CdkWallet {
     network: NetworkId,
     wallet: Arc<Wallet>,
@@ -63,7 +102,7 @@ impl CdkWallet {
         Self {
             network,
             wallet,
-            refund_key: derive_key(seed, REFUND_KEY_TAG),
+            refund_key: refund_key(seed),
             claim_key: derive_key(seed, CLAIM_KEY_TAG),
         }
     }
@@ -95,6 +134,36 @@ impl CdkWallet {
             return Err(NetworkError::network("mint returned an incomplete state set"));
         }
         Ok(response.states)
+    }
+
+    /// Tie the cdk transactions that took `proofs` — the send that locked them and any receive
+    /// that brought them back — to the Cassis payment `payment_hash`, even when they were made
+    /// before the payment was known. A token refunded that way shows under its payment.
+    async fn associate(&self, proofs: &[cdk::nuts::Proof], payment_hash: Bytes32) {
+        let Ok(ys) = proofs.iter().map(|proof| proof.y()).collect::<Result<HashSet<_>, _>>() else {
+            return;
+        };
+        let Ok(transactions) = self
+            .wallet
+            .localstore
+            .list_transactions(Some(self.wallet.mint_url.clone()), None, None)
+            .await
+        else {
+            return;
+        };
+        let metadata = cassis_metadata(payment_hash);
+        for mut tx in transactions {
+            let inputs: HashSet<_> = tx.ys.iter().copied().collect();
+            // The send lists exactly the proofs it locked; a refund receive lists them as inputs.
+            let ours = !inputs.is_empty() && inputs.is_subset(&ys);
+            let stale = metadata.iter().any(|(key, value)| tx.metadata.get(key) != Some(value));
+            if ours && stale {
+                tx.metadata.extend(metadata.clone());
+                if let Err(error) = self.wallet.localstore.add_transaction(tx).await {
+                    tracing::warn!("associating a payment at {}: {error}", self.wallet.mint_url);
+                }
+            }
+        }
     }
 
     /// Drop what the failed receives of `proofs` left behind, so a retry does not add to it.
@@ -191,6 +260,7 @@ impl OutgoingHtlcs for CdkWallet {
     /// with the refund key, which the mint opens once the locktime has passed.
     async fn refund_outgoing(&self, htlc: &Htlc) -> Result<(), NetworkError> {
         let (mut proofs, _) = decode_proofs(&htlc.descriptor)?;
+        self.associate(&proofs, htlc.payment_hash).await;
         // The signature goes in an HTLC witness with no preimage: cdk would put it in a P2PK
         // one, which mints on cdk 0.18 refuse for HTLCs ("Secret is not a HTLC secret").
         for proof in &mut proofs {
@@ -251,6 +321,7 @@ impl HtlcFunder for CdkWallet {
             .map_err(failed)?
             .unwrap_or_default();
         let proofs = token.proofs(&keysets).map_err(failed)?;
+        self.associate(&proofs, request.payment_hash).await;
         encode_proofs(&proofs, *receiver)
     }
 }
@@ -311,6 +382,8 @@ impl HtlcReceiver for CdkWallet {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     #[test]
@@ -337,5 +410,64 @@ mod tests {
         assert_eq!(refund.to_secret_bytes(), derive_key(&seed, REFUND_KEY_TAG).to_secret_bytes());
         assert_ne!(refund.to_secret_bytes(), derive_key(&seed, CLAIM_KEY_TAG).to_secret_bytes());
         assert_ne!(refund.to_secret_bytes(), derive_key(&[4; 64], REFUND_KEY_TAG).to_secret_bytes());
+    }
+
+    #[test]
+    fn reads_the_payment_hash_of_an_htlc_token() {
+        let refund = refund_key(&[7; 64]);
+        let hash = sha256::Hash::hash(b"a payment");
+        let token = htlc_token(hash, refund.public_key());
+
+        assert_eq!(token_payment_hash(&token), Some(hash.to_string()));
+        assert!(refundable_with(&token, &refund));
+        assert!(!refundable_with(&token, &derive_key(&[8; 64], REFUND_KEY_TAG)));
+    }
+
+    #[test]
+    fn ignores_tokens_without_htlc_proofs() {
+        let secret: cdk::secret::Secret = SpendingConditions::P2PKConditions {
+            data: SecretKey::generate().public_key(),
+            conditions: None,
+        }
+        .try_into()
+        .unwrap();
+        let token = Token::new(
+            cdk::mint_url::MintUrl::from_str("https://mint.example.com").unwrap(),
+            vec![proof(secret)],
+            None,
+            cdk::nuts::CurrencyUnit::Sat,
+        );
+
+        assert_eq!(token_payment_hash(&token), None);
+        assert!(!refundable_with(&token, &refund_key(&[7; 64])));
+    }
+
+    fn htlc_token(hash: sha256::Hash, refund: PublicKey) -> Token {
+        let conditions = cdk::nuts::Conditions {
+            locktime: Some(0),
+            refund_keys: Some(vec![refund]),
+            ..Default::default()
+        };
+        let secret: cdk::secret::Secret = SpendingConditions::HTLCConditions {
+            data: hash,
+            conditions: Some(conditions),
+        }
+        .try_into()
+        .unwrap();
+        Token::new(
+            cdk::mint_url::MintUrl::from_str("https://mint.example.com").unwrap(),
+            vec![proof(secret)],
+            None,
+            cdk::nuts::CurrencyUnit::Sat,
+        )
+    }
+
+    fn proof(secret: cdk::secret::Secret) -> cdk::nuts::Proof {
+        cdk::nuts::Proof::new(
+            Amount::from(1),
+            cdk::nuts::Id::from_str("009a1f293253e41e").unwrap(),
+            secret,
+            SecretKey::generate().public_key(),
+        )
     }
 }

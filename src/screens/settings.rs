@@ -34,7 +34,7 @@ impl Component for SettingsScreen {
                     .padding((4., 16., 24., 16.))
                     .spacing(20.)
                     .child(section(
-                        "Nostr relays",
+                        "Cassis routes source",
                         rect()
                             .width(Size::fill())
                             .padding((12., 0.))

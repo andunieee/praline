@@ -1,4 +1,7 @@
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 use cdk::{
     cdk_database::WalletDatabase,
@@ -171,18 +174,6 @@ impl Engine {
                 .transpose()
                 .map_err(|e| e.to_string())?;
 
-            let mut views: Vec<TxView> = engine
-                .0
-                .store
-                .list_transactions(mint_filter, None, None)
-                .await
-                .map_err(|e| e.to_string())?
-                .iter()
-                // Shown inside the Cassis payment they were made for.
-                .filter(|t| !t.metadata.contains_key(CASSIS_PAYMENT))
-                .map(cdk_view)
-                .collect();
-
             let cassis = match &mint {
                 Some(url) => engine
                     .0
@@ -192,6 +183,24 @@ impl Engine {
                 None => engine.0.db.cassis_txes().all(),
             }
             .map_err(|e| e.to_string())?;
+            // Only the ecash of a payment that is still in the history is hidden: one left
+            // without its payment would otherwise show nowhere.
+            let hashes: HashSet<&str> = cassis.iter().map(|t| t.payment_hash.0.as_str()).collect();
+            let mut views: Vec<TxView> = engine
+                .0
+                .store
+                .list_transactions(mint_filter, None, None)
+                .await
+                .map_err(|e| e.to_string())?
+                .iter()
+                // Shown inside the Cassis payment they were made for.
+                .filter(|t| {
+                    !t.metadata
+                        .get(CASSIS_PAYMENT)
+                        .is_some_and(|hash| hashes.contains(hash.as_str()))
+                })
+                .map(cdk_view)
+                .collect();
             views.extend(cassis.iter().map(cassis_view));
             views.sort_by_key(|v| std::cmp::Reverse(v.at));
             Ok(views)
