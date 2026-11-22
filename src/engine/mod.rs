@@ -24,7 +24,7 @@ use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RequestedPayment, normalize_relay};
-pub use mints::{Deposit, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
+pub use mints::{Deposit, DepositState, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
 pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
 pub use proofs::{LockedProofView, ProofView};
 
@@ -45,11 +45,19 @@ struct Inner {
     wallets: Mutex<HashMap<String, Arc<Wallet>>>,
     /// The mints that pay and are paid with Cassis, by URL.
     cassis_mints: Mutex<HashSet<String>>,
+    /// Held while a deposit is asked about, by quote, so that it is minted once.
+    deposit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Told when the wallet changed on its own, see [`Engine::changes`].
+    changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
 }
 
 impl Inner {
     fn cassis_mints(&self) -> MutexGuard<'_, HashSet<String>> {
         self.cassis_mints.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn deposit_locks(&self) -> MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
+        self.deposit_locks.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -102,6 +110,9 @@ impl Engine {
             node,
             wallets: Mutex::default(),
             cassis_mints: Mutex::default(),
+            deposit_locks: Mutex::default(),
+            // One is enough: what changed is read again whole.
+            changes: async_channel::bounded(1),
         }));
         engine.0.node.set_preimage_releaser(invoice::releaser(&engine.0));
         engine.run_blocking(engine.clone().reopen_networks());
@@ -144,16 +155,33 @@ impl Engine {
         self.0.runtime.block_on(future)
     }
 
+    /// A message each time the wallet changes on its own, as when a deposit is paid with no
+    /// screen waiting on it: what is shown should be read again.
+    pub fn changes(&self) -> async_channel::Receiver<()> {
+        self.0.changes.1.clone()
+    }
+
+    fn changed(&self) {
+        let _ = self.0.changes.0.try_send(());
+    }
+
     /// Housekeeping that goes on while the app is open: Cassis payments settling, paid deposits
     /// being claimed.
     fn spawn_upkeep(&self) {
         let engine = self.clone();
         self.0.runtime.spawn(async move {
-            engine.discard_failed_receives().await;
-            engine.settle_deposits().await;
             loop {
                 engine.upkeep().await;
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+        let engine = self.clone();
+        self.0.runtime.spawn(async move {
+            engine.discard_failed_receives().await;
+            engine.sweep_deposits(true).await;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                engine.sweep_deposits(false).await;
             }
         });
     }
@@ -210,9 +238,7 @@ mod tests {
             .run_blocking(engine.start_deposit(&mint.url, 100))
             .expect("quote");
         println!("pay {}", deposit.invoice);
-        let got = engine
-            .run_blocking(engine.finish_deposit(&mint.url, &deposit.quote_id))
-            .expect("deposit");
+        let got = wait_for_deposit(&engine, &mint.url, &deposit.quote_id);
         assert_eq!(got, 100);
 
         let token = engine
@@ -230,6 +256,17 @@ mod tests {
         }
         assert!(txs.len() >= 2);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Ask about a deposit until it is received. Returns the sats.
+    fn wait_for_deposit(engine: &Engine, url: &str, quote_id: &str) -> u64 {
+        loop {
+            match engine.run_blocking(engine.check_deposit(url, quote_id)).expect("deposit") {
+                DepositState::Received(sats) => return sats,
+                DepositState::Waiting => std::thread::sleep(std::time::Duration::from_secs(2)),
+                DepositState::Expired => panic!("the invoice expired"),
+            }
+        }
     }
 
     fn find(tree: &[hypereffect::client::ResolvedTree], id: &str) -> bool {
@@ -251,9 +288,7 @@ mod tests {
             .run_blocking(engine.add_mint("https://testnut.cashudevkit.org"))
             .expect("add mint");
         let deposit = engine.run_blocking(engine.start_deposit(&mint.url, 3000)).unwrap();
-        engine
-            .run_blocking(engine.finish_deposit(&mint.url, &deposit.quote_id))
-            .expect("deposit");
+        wait_for_deposit(&engine, &mint.url, &deposit.quote_id);
 
         let mut session = CopSession::open(&engine.handle(), uri, None, None);
         let incoming = session.incoming();

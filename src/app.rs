@@ -16,6 +16,7 @@ use crate::{
     },
     ui::{
         ACCENT,
+        bump,
         icon,
         notice,
         palette,
@@ -118,7 +119,16 @@ pub fn app() -> impl IntoElement {
     let engine = use_hook(|| Engine::start(&data_dir()));
     match engine {
         Ok(engine) => {
+            let changes = engine.changes();
             use_provide_context(move || engine.clone());
+            // What the wallet did on its own, like taking a deposit no screen waited on, shows.
+            use_hook(move || {
+                spawn(async move {
+                    while changes.recv().await.is_ok() {
+                        bump(refresh);
+                    }
+                })
+            });
             Router::<Route>::new(RouterConfig::default).into_element()
         }
         Err(error) => rect()

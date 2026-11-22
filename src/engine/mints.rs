@@ -5,7 +5,7 @@ use cdk::{
     mint_url::MintUrl,
     cdk_database::WalletDatabase,
     nuts::{nut00::KnownMethod, CurrencyUnit, MintQuoteState, PaymentMethod, Token},
-    wallet::{MeltOutcome, MeltQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
+    wallet::{MeltOutcome, MeltQuote, MintQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
     Amount,
 };
 
@@ -223,7 +223,7 @@ impl Engine {
     }
 
     /// Ask the mint for a Lightning invoice that, once paid, becomes ecash in the wallet.
-    /// Returns the invoice and the quote to wait on with [`Engine::finish_deposit`].
+    /// Returns the invoice and the quote to ask about with [`Engine::check_deposit`].
     pub async fn start_deposit(&self, url: &str, amount_sat: u64) -> Result<Deposit, String> {
         let (engine, url) = (self.clone(), url.to_owned());
         self.run(async move {
@@ -235,39 +235,115 @@ impl Engine {
             Ok(Deposit {
                 quote_id: quote.id,
                 invoice: quote.request,
+                amount_sat,
                 expiry: quote.expiry,
             })
         })
         .await
     }
 
-    /// Wait for a deposit's invoice to be paid and take the ecash it makes. Returns the sats.
+    /// Ask the mint where a deposit is, taking its ecash if it was paid. The screen showing it
+    /// asks every few seconds; every deposit is also asked about each minute while the app is
+    /// open, see [`Engine::sweep_deposits`].
     ///
-    /// Polled here rather than with cdk's subscription: mints without websocket notifications for
-    /// bolt11 quotes get polled every 2 seconds by it, which runs into their rate limits.
-    pub async fn finish_deposit(&self, url: &str, quote_id: &str) -> Result<u64, String> {
+    /// Asked one at a time rather than with cdk's subscription: mints without websocket
+    /// notifications for a quote's method get polled every 2 seconds by it, which runs into
+    /// their rate limits.
+    pub async fn check_deposit(&self, url: &str, quote_id: &str) -> Result<DepositState, String> {
         let (engine, url, quote_id) = (self.clone(), url.to_owned(), quote_id.to_owned());
+        self.run(async move { engine.settle_deposit(&url, &quote_id).await })
+            .await
+    }
+
+    /// [`Engine::check_deposit`], one at a time for each quote so that it is minted once.
+    async fn settle_deposit(&self, url: &str, quote_id: &str) -> Result<DepositState, String> {
+        let lock = self.0.deposit_locks().entry(quote_id.to_owned()).or_default().clone();
+        let _held = lock.lock().await;
+        let wallet = self.wallet(url)?;
+        let quote = wallet
+            .check_mint_quote_status(quote_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if quote.amount_mintable() > Amount::ZERO {
+            let proofs = wallet
+                .mint(quote_id, SplitTarget::default(), None)
+                .await
+                .map_err(|e| e.to_string())?;
+            self.changed();
+            return Ok(DepositState::Received(proofs.iter().map(|p| u64::from(p.amount)).sum()));
+        }
+        let issued = match quote.state {
+            MintQuoteState::Issued => quote.amount.unwrap_or(quote.amount_issued),
+            _ => quote.amount_issued,
+        };
+        if issued > Amount::ZERO {
+            return Ok(DepositState::Received(u64::from(issued)));
+        }
+        if quote.expiry != 0 && quote.expiry < super::store::unix_now() {
+            return Ok(DepositState::Expired);
+        }
+        Ok(DepositState::Waiting)
+    }
+
+    /// The Lightning deposits at the mint at `url` still waiting to be paid, after asking the
+    /// mint about each again: newest first.
+    pub async fn pending_deposits(&self, url: &str) -> Result<Vec<Deposit>, String> {
+        let (engine, url) = (self.clone(), url.to_owned());
         self.run(async move {
-            let wallet = engine.wallet(&url)?;
-            loop {
-                let quote = wallet
-                    .check_mint_quote_status(&quote_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if u64::from(quote.amount_mintable()) > 0 {
-                    let proofs = wallet
-                        .mint(&quote_id, SplitTarget::default(), None)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    return Ok(proofs.iter().map(|p| u64::from(p.amount)).sum());
-                }
-                if quote.expiry != 0 && quote.expiry < super::store::unix_now() {
-                    return Err("the invoice expired before it was paid".into());
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            }
+            Ok(engine
+                .waiting_quotes(&url, PaymentMethod::BOLT11)
+                .await?
+                .into_iter()
+                .map(|q| Deposit {
+                    amount_sat: q.amount.map_or(0, u64::from),
+                    quote_id: q.id,
+                    invoice: q.request,
+                    expiry: q.expiry,
+                })
+                .collect())
         })
         .await
+    }
+
+    /// The onchain deposits at the mint at `url` still waiting for bitcoin, after asking the mint
+    /// about each again: newest first.
+    pub async fn pending_onchain_deposits(&self, url: &str) -> Result<Vec<OnchainDeposit>, String> {
+        let (engine, url) = (self.clone(), url.to_owned());
+        self.run(async move {
+            Ok(engine
+                .waiting_quotes(&url, PaymentMethod::Known(KnownMethod::Onchain))
+                .await?
+                .into_iter()
+                .map(|q| OnchainDeposit {
+                    quote_id: q.id,
+                    address: q.request,
+                    expiry: q.expiry,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    async fn waiting_quotes(&self, url: &str, method: PaymentMethod) -> Result<Vec<MintQuote>, String> {
+        let mint_url = MintUrl::from_str(url).map_err(|e| e.to_string())?;
+        let mut quotes: Vec<MintQuote> = WalletDatabase::get_mint_quotes(&self.0.store)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|q| q.mint_url == mint_url && q.payment_method == method && waiting(q))
+            .collect();
+        quotes.sort_by_key(|q| std::cmp::Reverse(q.expiry));
+        let mut still = Vec::new();
+        for quote in quotes {
+            // One the mint did not answer about is kept, to be asked about again.
+            if !matches!(
+                self.settle_deposit(url, &quote.id).await,
+                Ok(DepositState::Received(_) | DepositState::Expired)
+            ) {
+                still.push(quote);
+            }
+        }
+        Ok(still)
     }
 
     /// What it would cost to pay a Lightning invoice out of the mint.
@@ -303,47 +379,37 @@ impl Engine {
         .await
     }
 
-    /// Take the ecash of the deposits paid while the app was closed, and forget the quotes that
-    /// can no longer make any. Only the quotes there were at startup: a deposit made since is
-    /// minted by [`Engine::finish_deposit`].
-    pub(crate) async fn settle_deposits(&self) {
+    /// Ask the mints about the deposits waiting to be paid, taking the ecash of those that were.
+    /// With `prune`, at startup, every deposit there is gets asked about, so those paid while the
+    /// app was closed are taken, and the quotes that can make no more ecash are forgotten.
+    pub(crate) async fn sweep_deposits(&self, prune: bool) {
         let quotes = WalletDatabase::get_mint_quotes(&self.0.store).await.unwrap_or_default();
-        for quote in quotes {
+        for quote in quotes.into_iter().filter(|q| prune || waiting(q)) {
             let url = quote.mint_url.to_string();
-            let Ok(wallet) = self.wallet(url.trim_end_matches('/')) else {
-                continue;
-            };
-            // What the mint says now; on no answer the quote is tried again on the next start.
-            let fresh = match wallet.check_mint_quote_status(&quote.id).await {
-                Ok(fresh) => fresh,
+            let url = url.trim_end_matches('/');
+            // On no answer the quote is asked about again the next time.
+            let state = match self.settle_deposit(url, &quote.id).await {
+                Ok(state) => state,
                 Err(error) => {
                     tracing::warn!("checking deposit {} at {url}: {error}", quote.id);
                     continue;
                 }
             };
-            if fresh.amount_mintable() > Amount::ZERO {
-                match wallet.mint(&quote.id, SplitTarget::default(), None).await {
-                    Ok(_) => tracing::info!("minted {} sat of deposit {} at {url}", fresh.amount_mintable(), quote.id),
-                    Err(error) => tracing::warn!("minting deposit {} at {url}: {error}", quote.id),
-                }
+            if !prune || state == DepositState::Waiting {
                 continue;
             }
             // An invoice is paid once, and not after it expires; an address can still be paid
             // after, so it is kept a week longer.
-            let now = super::store::unix_now();
-            let done = if fresh.payment_method == PaymentMethod::BOLT11 {
-                fresh.state == MintQuoteState::Issued || (fresh.expiry != 0 && fresh.expiry < now)
-            } else {
-                fresh.expiry != 0 && fresh.expiry + 7 * 24 * 3600 < now
-            };
-            if done {
+            let forget = quote.payment_method == PaymentMethod::BOLT11
+                || (quote.expiry != 0 && quote.expiry + 7 * 24 * 3600 < super::store::unix_now());
+            if forget {
                 let _ = WalletDatabase::remove_mint_quote(&self.0.store, &quote.id).await;
             }
         }
     }
 
     /// Ask the mint for a bitcoin address that, once paid, becomes ecash in the wallet.
-    /// Returns the address and the quote to wait on with [`Engine::finish_onchain_deposit`].
+    /// Returns the address and the quote to ask about with [`Engine::check_deposit`].
     pub async fn start_onchain_deposit(&self, url: &str) -> Result<OnchainDeposit, String> {
         let (engine, url) = (self.clone(), url.to_owned());
         self.run(async move {
@@ -357,33 +423,6 @@ impl Engine {
                 address: quote.request,
                 expiry: quote.expiry,
             })
-        })
-        .await
-    }
-
-    /// Wait for bitcoin to be confirmed at a deposit's address and take the ecash it makes.
-    /// Returns the sats.
-    pub async fn finish_onchain_deposit(&self, url: &str, quote_id: &str) -> Result<u64, String> {
-        let (engine, url, quote_id) = (self.clone(), url.to_owned(), quote_id.to_owned());
-        self.run(async move {
-            let wallet = engine.wallet(&url)?;
-            loop {
-                let quote = wallet
-                    .check_mint_quote_status(&quote_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if u64::from(quote.amount_mintable()) > 0 {
-                    wallet
-                        .mint(&quote_id, SplitTarget::default(), None)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    return Ok(u64::from(quote.amount_mintable()));
-                }
-                if quote.expiry != 0 && quote.expiry < super::store::unix_now() {
-                    return Err("the address expired before any bitcoin was confirmed".into());
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-            }
         })
         .await
     }
@@ -501,7 +540,26 @@ pub struct Deposit {
     pub quote_id: String,
     /// The BOLT11 invoice to pay.
     pub invoice: String,
+    pub amount_sat: u64,
     pub expiry: u64,
+}
+
+/// Where a deposit is, as its mint says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepositState {
+    /// Not paid yet.
+    Waiting,
+    /// Its ecash is in the wallet, these sats of it, taken now or before.
+    Received(u64),
+    /// It can no longer be paid, and never was.
+    Expired,
+}
+
+/// Whether a quote may still be paid, as the wallet last knew of it.
+fn waiting(quote: &MintQuote) -> bool {
+    quote.state != MintQuoteState::Issued
+        && quote.amount_issued == Amount::ZERO
+        && (quote.expiry == 0 || quote.expiry >= super::store::unix_now())
 }
 
 /// A deposit waiting for bitcoin to arrive at its address.

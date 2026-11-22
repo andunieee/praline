@@ -5,7 +5,7 @@ use freya::{
 };
 
 use crate::{
-    engine::OnchainDeposit,
+    engine::{DepositState, Engine, OnchainDeposit},
     fmt,
     screens::use_selected_mint,
     ui::*,
@@ -19,6 +19,24 @@ enum Stage {
     Failed(String),
 }
 
+/// Show `deposit` and wait for bitcoin to arrive at it, for as long as the screen is open.
+fn watch(engine: Engine, url: String, deposit: OnchainDeposit, mut stage: State<Stage>, refresh: State<u64>) {
+    let quote = deposit.quote_id.clone();
+    stage.set(Stage::Waiting(deposit));
+    spawn(async move {
+        match wait_for_deposit(&engine, &url, &quote).await {
+            Ok(DepositState::Received(received)) => {
+                bump(refresh);
+                stage.set(Stage::Done(received));
+            }
+            Ok(_) => stage.set(Stage::Failed(
+                "The address expired before any bitcoin was confirmed.".into(),
+            )),
+            Err(e) => stage.set(Stage::Failed(e)),
+        }
+    });
+}
+
 /// Bitcoin in: the mint gives an address, bitcoin confirmed there becomes ecash.
 #[derive(PartialEq)]
 pub struct OnchainDepositScreen;
@@ -30,32 +48,63 @@ impl Component for OnchainDepositScreen {
         };
         let engine = use_engine();
         let refresh = use_refresh();
-        let mut stage = use_state(|| Stage::Start);
+        let stage = use_state(|| Stage::Start);
         let mut busy = use_state(|| false);
-
-        let create = move |_| {
-            if busy() {
-                return;
-            }
-            busy.set(true);
+        // Asked about again on opening, in case bitcoin arrived since.
+        let pending = use_future({
             let (engine, url) = (engine.clone(), url.clone());
-            spawn(async move {
-                match engine.start_onchain_deposit(&url).await {
-                    Ok(deposit) => {
-                        let quote = deposit.quote_id.clone();
-                        stage.set(Stage::Waiting(deposit));
-                        match engine.finish_onchain_deposit(&url, &quote).await {
-                            Ok(received) => {
-                                bump(refresh);
-                                stage.set(Stage::Done(received));
-                            }
-                            Err(e) => stage.set(Stage::Failed(e)),
+            move || {
+                let _ = refresh();
+                let (engine, url) = (engine.clone(), url.clone());
+                async move { engine.pending_onchain_deposits(&url).await }
+            }
+        });
+
+        let create = {
+            let (engine, url) = (engine.clone(), url.clone());
+            move |_| {
+                if busy() {
+                    return;
+                }
+                busy.set(true);
+                let (engine, url) = (engine.clone(), url.clone());
+                spawn(async move {
+                    match engine.start_onchain_deposit(&url).await {
+                        Ok(deposit) => watch(engine, url, deposit, stage, refresh),
+                        Err(e) => {
+                            let mut stage = stage;
+                            stage.set(Stage::Failed(e));
                         }
                     }
-                    Err(e) => stage.set(Stage::Failed(e)),
-                }
-                busy.set(false);
-            });
+                    busy.set(false);
+                });
+            }
+        };
+
+        let pending_list = match &*pending.state().read() {
+            FutureState::Fulfilled(Ok(deposits)) if !deposits.is_empty() => Some(section(
+                "Pending",
+                rect().width(Size::fill()).children(deposits.iter().enumerate().map(|(i, d)| {
+                    let (engine, url, deposit) = (engine.clone(), url.clone(), d.clone());
+                    let expires = match d.expiry {
+                        0 => "does not expire".to_owned(),
+                        expiry => format!("expires {}", fmt::relative(expiry)),
+                    };
+                    rect()
+                        .key(d.quote_id.clone())
+                        .width(Size::fill())
+                        .maybe(i > 0, |el| el.child(divider()))
+                        .child(
+                            kv_row(fmt::short(&d.address), expires)
+                                .cursor(CursorIcon::Pointer)
+                                .on_press(move |_| {
+                                    watch(engine.clone(), url.clone(), deposit.clone(), stage, refresh)
+                                }),
+                        )
+                        .into_element()
+                })),
+            )),
+            _ => None,
         };
 
         let body: Element = match stage.read().clone() {
@@ -68,6 +117,7 @@ impl Component for OnchainDepositScreen {
                         .enabled(!busy())
                         .on_press(create),
                 )
+                .maybe_child(pending_list)
                 .into_element(),
             Stage::Waiting(deposit) => rect()
                 .width(Size::fill())
@@ -100,7 +150,10 @@ impl Component for OnchainDepositScreen {
                 .child(
                     wide_button("Try again")
                         .outline()
-                        .on_press(move |_| stage.set(Stage::Start)),
+                        .on_press(move |_| {
+                            let mut stage = stage;
+                            stage.set(Stage::Start);
+                        }),
                 )
                 .into_element(),
         };

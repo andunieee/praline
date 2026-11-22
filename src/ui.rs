@@ -11,6 +11,7 @@ use qrcode::{
 
 use crate::{
     engine::{
+        DepositState,
         Engine,
         TxKind,
         TxStatus,
@@ -46,6 +47,20 @@ pub fn use_refresh() -> State<u64> {
 pub fn bump(mut refresh: State<u64>) {
     let next = refresh() + 1;
     refresh.set(next);
+}
+
+/// Ask about a deposit every 10 seconds until it is received or can no longer be. Spawned by
+/// the screen showing it, so it stops when the screen is left; the wallet still asks about it
+/// every minute after.
+pub async fn wait_for_deposit(engine: &Engine, url: &str, quote_id: &str) -> Result<DepositState, String> {
+    loop {
+        match engine.check_deposit(url, quote_id).await? {
+            DepositState::Waiting => {
+                async_io::Timer::after(std::time::Duration::from_secs(10)).await;
+            }
+            done => return Ok(done),
+        }
+    }
 }
 
 pub fn icon(bytes: Bytes, size: f32, color: Color) -> SvgViewer {
