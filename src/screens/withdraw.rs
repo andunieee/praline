@@ -10,7 +10,7 @@ use crate::{
     fmt,
     screens::use_selected_mint,
     state::PendingInvoice,
-    scan::scan_sheet,
+    scan::{VIEWFINDER, Viewfinder},
     ui::*,
 };
 
@@ -44,17 +44,18 @@ impl Component for WithdrawScreen {
             }
         });
 
-        let mut scanning = use_state(|| false);
+        let live = use_state(|| false);
 
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
+            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    scanning.set(false);
-                    invoice.set(contents.trim().trim_start_matches("lightning:").to_owned());
+                    live.set(false);
+                    invoice.set(lightning_invoice(&contents));
                 }
             });
         }
@@ -83,37 +84,27 @@ impl Component for WithdrawScreen {
             Stage::Invoice => rect()
                 .width(Size::fill())
                 .spacing(12.)
+                .cross_align(Alignment::center())
+                .child(Viewfinder {
+                    size: VIEWFINDER,
+                    live: live(),
+                    toggle: Some(live),
+                })
                 .child(
                     Input::new(invoice)
                         .width(Size::fill())
                         .placeholder("Lightning invoice (lnbc…)"),
                 )
                 .child(
-                    rect()
-                        .horizontal()
+                    button()
                         .width(Size::fill())
-                        .content(Content::flex())
-                        .spacing(8.)
-                        .child(
-                            button()
-                                .width(Size::flex(1.))
-                                .outline()
-                                .on_press(move |_| {
-                                    if let Ok(text) = Clipboard::get() {
-                                        invoice.set(text.trim().to_owned());
-                                    }
-                                })
-                                .child("Paste"),
-                        )
-                        .maybe(cfg!(target_os = "android"), |el| {
-                            el.child(
-                                button()
-                                    .width(Size::flex(1.))
-                                    .outline()
-                                    .on_press(move |_| scanning.set(true))
-                                    .child("Scan"),
-                            )
-                        }),
+                        .outline()
+                        .on_press(move |_| {
+                            if let Ok(text) = Clipboard::get() {
+                                invoice.set(text.trim().to_owned());
+                            }
+                        })
+                        .child("Paste"),
                 )
                 .child(
                     wide_button(if busy() { "Asking the mint…" } else { "Continue" })
@@ -207,7 +198,17 @@ impl Component for WithdrawScreen {
             .height(Size::fill())
             .child(page_header("Withdraw", true))
             .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
-            .maybe_child(scan_sheet(scanning))
             .into_element()
     }
+}
+
+/// The invoice of a scanned `lightning:` URI, which QR codes often carry in capitals.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn lightning_invoice(scanned: &str) -> String {
+    let text = scanned.trim();
+    let text = match text.get(..10) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("lightning:") => &text[10..],
+        _ => text,
+    };
+    text.to_lowercase()
 }

@@ -8,6 +8,7 @@ use freya::{
 use crate::{
     engine::OnchainOption,
     fmt,
+    scan::{VIEWFINDER, Viewfinder},
     screens::use_selected_mint,
     ui::*,
 };
@@ -38,6 +39,25 @@ impl Component for OnchainWithdrawScreen {
         let mut chosen = use_state(|| 0usize);
         let mut stage = use_state(|| Stage::Details);
         let mut busy = use_state(|| false);
+        let live = use_state(|| false);
+
+        #[cfg(target_os = "android")]
+        {
+            let mut scan = crate::scanner::use_scan_result();
+            let (mut live, mut amount) = (live, amount);
+            use_side_effect(move || {
+                let scanned = scan.read().clone();
+                if let Some(contents) = scanned {
+                    scan.set(None);
+                    live.set(false);
+                    let (scanned, sats) = bitcoin_uri(&contents);
+                    address.set(scanned);
+                    if let Some(sats) = sats {
+                        amount.set(sats);
+                    }
+                }
+            });
+        }
 
         let quote = {
             let (engine, url) = (engine.clone(), url.clone());
@@ -66,6 +86,12 @@ impl Component for OnchainWithdrawScreen {
             Stage::Details => rect()
                 .width(Size::fill())
                 .spacing(12.)
+                .cross_align(Alignment::center())
+                .child(Viewfinder {
+                    size: VIEWFINDER,
+                    live: live(),
+                    toggle: Some(live),
+                })
                 .child(
                     Input::new(address)
                         .width(Size::fill())
@@ -222,5 +248,55 @@ impl Component for OnchainWithdrawScreen {
             .child(page_header("Onchain withdraw", true))
             .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
             .into_element()
+    }
+}
+
+/// The address of a scanned `bitcoin:` URI (BIP-21), and the amount it asks for in sats.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn bitcoin_uri(scanned: &str) -> (String, Option<u64>) {
+    let text = scanned.trim();
+    let text = match text.get(..8) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("bitcoin:") => &text[8..],
+        _ => text,
+    };
+    let (address, query) = text.split_once('?').unwrap_or((text, ""));
+    // QR codes carry bech32 addresses in capitals; base58 ones are mixed case and kept as they are.
+    let address = if address.chars().all(|c| !c.is_ascii_lowercase()) {
+        address.to_lowercase()
+    } else {
+        address.to_owned()
+    };
+    let sats = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("amount="))
+        .and_then(btc_to_sats);
+    (address, sats)
+}
+
+/// `0.0015` bitcoin in sats.
+fn btc_to_sats(btc: &str) -> Option<u64> {
+    let (whole, fraction) = btc.split_once('.').unwrap_or((btc, ""));
+    if fraction.len() > 8 || !fraction.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let whole: u64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let fraction: u64 = format!("{fraction:0<8}").parse().ok()?;
+    whole.checked_mul(100_000_000)?.checked_add(fraction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_bitcoin_uris() {
+        assert_eq!(bitcoin_uri("bc1qxyz"), ("bc1qxyz".into(), None));
+        assert_eq!(bitcoin_uri("BITCOIN:BC1QXYZ"), ("bc1qxyz".into(), None));
+        assert_eq!(
+            bitcoin_uri("bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT?amount=0.0015&label=x"),
+            ("1BoatSLRHtKNngkdXEeobR76b53LETtpyT".into(), Some(150_000))
+        );
+        assert_eq!(bitcoin_uri("bitcoin:tb1qabc?amount=2"), ("tb1qabc".into(), Some(200_000_000)));
+        assert_eq!(bitcoin_uri("bitcoin:tb1qabc?amount=0.123456789").1, None);
     }
 }

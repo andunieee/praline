@@ -1,6 +1,5 @@
-//! The QR scanner as the screens show it: a viewfinder that shows the camera while it is live, in
-//! a screen or over the whole window. Scanning works on Android only (see [`crate::scanner`]);
-//! elsewhere the viewfinder is only drawn.
+//! The QR scanner as the screens show it: a viewfinder that shows the camera while it is live.
+//! Scanning works on Android only (see [`crate::scanner`]); elsewhere the viewfinder is only drawn.
 
 use freya::{
     animation::*,
@@ -140,39 +139,6 @@ impl Component for CameraFeed {
             None => fill.center().child(loading()).into_element(),
         }
     }
-}
-
-/// The scanner over the whole window, while `open`: for screens with no room for a viewfinder.
-pub fn scan_sheet(mut open: State<bool>) -> Option<Rect> {
-    open().then(|| {
-        overlay(
-            rect()
-                .width(Size::px(320.))
-                .padding(20.)
-                .spacing(16.)
-                .corner_radius(24.)
-                .background(palette().surface_primary)
-                .cross_align(Alignment::center())
-                .child(
-                    label()
-                        .font_size(18.)
-                        .font_weight(FontWeight::BOLD)
-                        .text("Scan a QR code"),
-                )
-                .child(Viewfinder {
-                    size: 280.,
-                    live: true,
-                    toggle: None,
-                })
-                .child(
-                    button()
-                        .width(Size::fill())
-                        .outline()
-                        .on_press(move |_| open.set(false))
-                        .child("Cancel"),
-                ),
-        )
-    })
 }
 
 fn corner(top: bool, left: bool) -> Rect {
