@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use cdk::{
     cdk_database::WalletDatabase,
@@ -12,6 +12,15 @@ use super::{
     proofs::LockedProofView,
     store::{CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSession, RouteHop},
 };
+
+/// The metadata key of the cdk transactions a Cassis payment made, holding its payment hash.
+const CASSIS_PAYMENT: &str = "cassis_payment";
+
+/// Metadata that ties a cdk transaction to the Cassis payment `payment_hash`: the activity list
+/// hides it, and the payment shows it among its details.
+pub(crate) fn cassis_metadata(payment_hash: impl ToString) -> HashMap<String, String> {
+    HashMap::from([(CASSIS_PAYMENT.to_owned(), payment_hash.to_string())])
+}
 
 /// What kind of money movement a transaction was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +97,9 @@ pub struct TxDetail {
     pub cop_session: Option<CopSession>,
     /// The HTLC proofs the payment locked that are still waiting to be claimed or refunded.
     pub pending_htlcs: Vec<LockedProofView>,
+    /// The ecash a Cassis payment moved in the cdk wallet, oldest first: the tokens it locked,
+    /// claimed or took back by refund.
+    pub cashu: Vec<TxView>,
 }
 
 fn cdk_view(t: &Transaction) -> TxView {
@@ -166,6 +178,8 @@ impl Engine {
                 .await
                 .map_err(|e| e.to_string())?
                 .iter()
+                // Shown inside the Cassis payment they were made for.
+                .filter(|t| !t.metadata.contains_key(CASSIS_PAYMENT))
                 .map(cdk_view)
                 .collect();
 
@@ -204,6 +218,17 @@ impl Engine {
                     CassisDirection::Sent => engine.locked_proofs(|_, hash| hash == id)?,
                     CassisDirection::Received => Vec::new(),
                 };
+                let mut cashu: Vec<TxView> = engine
+                    .0
+                    .store
+                    .list_transactions(MintUrl::from_str(&t.mint_url).ok(), None, None)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .iter()
+                    .filter(|c| c.metadata.get(CASSIS_PAYMENT) == Some(&id))
+                    .map(cdk_view)
+                    .collect();
+                cashu.sort_by_key(|v| v.at);
                 return Ok(TxDetail {
                     view: cassis_view(&t),
                     payment_request: None,
@@ -215,6 +240,7 @@ impl Engine {
                     expires_at: Some(t.expires_at),
                     cop_session,
                     pending_htlcs,
+                    cashu,
                 });
             }
 
@@ -237,6 +263,7 @@ impl Engine {
                 expires_at: None,
                 cop_session: None,
                 pending_htlcs: Vec::new(),
+                cashu: Vec::new(),
             })
         })
         .await

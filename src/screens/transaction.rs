@@ -130,6 +130,25 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
         )
         .maybe_child(detail.error.clone().map(|e| notice(e, NEGATIVE)))
         .child(card(rows))
+        .maybe_child((!detail.cashu.is_empty()).then(|| {
+            let mut rows = Vec::new();
+            for token in &detail.cashu {
+                let what = match (token.kind.incoming(), tx.kind.incoming()) {
+                    (false, _) => "Spent in tokens",
+                    (true, false) => "Refunded in tokens",
+                    (true, true) => "Received in tokens",
+                };
+                rows.push(kv_row(what, fmt::sats(token.amount_sat)));
+                if token.fee_sat > 0 {
+                    rows.push(kv_row("Mint fee", fmt::sats(token.fee_sat)));
+                }
+            }
+            rect()
+                .width(Size::fill())
+                .spacing(8.)
+                .child(heading("Cashu"))
+                .child(card(rows))
+        }))
         .maybe_child((!detail.pending_htlcs.is_empty()).then(|| LockedProofs {
             proofs: detail.pending_htlcs.clone(),
             link: false,
