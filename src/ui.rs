@@ -308,12 +308,13 @@ impl Component for QrCard {
                         let _ = Clipboard::set(data.clone());
                         copied.set(true);
                     })
+                    // Whole, so it can be checked against what the payer sees: it wraps anywhere,
+                    // having no spaces to wrap at.
                     .child(
                         label()
                             .width(Size::flex(1.))
                             .font_size(13.)
-                            .max_lines(1)
-                            .text(fmt::short(&self.data)),
+                            .text(self.data.clone()),
                     )
                     .child(icon(
                         if copied() {
