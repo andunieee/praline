@@ -3,7 +3,8 @@ use std::{str::FromStr, sync::Arc};
 use cdk::{
     amount::SplitTarget,
     mint_url::MintUrl,
-    nuts::{nut00::KnownMethod, CurrencyUnit, PaymentMethod, Token},
+    cdk_database::WalletDatabase,
+    nuts::{nut00::KnownMethod, CurrencyUnit, MintQuoteState, PaymentMethod, Token},
     wallet::{MeltOutcome, MeltQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
     Amount,
 };
@@ -241,22 +242,30 @@ impl Engine {
     }
 
     /// Wait for a deposit's invoice to be paid and take the ecash it makes. Returns the sats.
+    ///
+    /// Polled here rather than with cdk's subscription: mints without websocket notifications for
+    /// bolt11 quotes get polled every 2 seconds by it, which runs into their rate limits.
     pub async fn finish_deposit(&self, url: &str, quote_id: &str) -> Result<u64, String> {
         let (engine, url, quote_id) = (self.clone(), url.to_owned(), quote_id.to_owned());
         self.run(async move {
             let wallet = engine.wallet(&url)?;
-            let quote = wallet
-                .check_mint_quote_status(&quote_id)
-                .await
-                .map_err(|e| e.to_string())?;
-            let expiry = quote.expiry;
-            let wait = std::time::Duration::from_secs(expiry.saturating_sub(super::store::unix_now()).max(10));
-            let proofs = wallet
-                .wait_and_mint_quote(quote, SplitTarget::default(), None, wait)
-                .await
-                .map_err(|e| e.to_string())?;
-            let total: u64 = proofs.iter().map(|p| u64::from(p.amount)).sum();
-            Ok(total)
+            loop {
+                let quote = wallet
+                    .check_mint_quote_status(&quote_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if u64::from(quote.amount_mintable()) > 0 {
+                    let proofs = wallet
+                        .mint(&quote_id, SplitTarget::default(), None)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    return Ok(proofs.iter().map(|p| u64::from(p.amount)).sum());
+                }
+                if quote.expiry != 0 && quote.expiry < super::store::unix_now() {
+                    return Err("the invoice expired before it was paid".into());
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
         })
         .await
     }
@@ -292,6 +301,45 @@ impl Engine {
             Ok(u64::from(finalized.fee_paid()))
         })
         .await
+    }
+
+    /// Take the ecash of the deposits paid while the app was closed, and forget the quotes that
+    /// can no longer make any. Only the quotes there were at startup: a deposit made since is
+    /// minted by [`Engine::finish_deposit`].
+    pub(crate) async fn settle_deposits(&self) {
+        let quotes = WalletDatabase::get_mint_quotes(&self.0.store).await.unwrap_or_default();
+        for quote in quotes {
+            let url = quote.mint_url.to_string();
+            let Ok(wallet) = self.wallet(url.trim_end_matches('/')) else {
+                continue;
+            };
+            // What the mint says now; on no answer the quote is tried again on the next start.
+            let fresh = match wallet.check_mint_quote_status(&quote.id).await {
+                Ok(fresh) => fresh,
+                Err(error) => {
+                    tracing::warn!("checking deposit {} at {url}: {error}", quote.id);
+                    continue;
+                }
+            };
+            if fresh.amount_mintable() > Amount::ZERO {
+                match wallet.mint(&quote.id, SplitTarget::default(), None).await {
+                    Ok(_) => tracing::info!("minted {} sat of deposit {} at {url}", fresh.amount_mintable(), quote.id),
+                    Err(error) => tracing::warn!("minting deposit {} at {url}: {error}", quote.id),
+                }
+                continue;
+            }
+            // An invoice is paid once, and not after it expires; an address can still be paid
+            // after, so it is kept a week longer.
+            let now = super::store::unix_now();
+            let done = if fresh.payment_method == PaymentMethod::BOLT11 {
+                fresh.state == MintQuoteState::Issued || (fresh.expiry != 0 && fresh.expiry < now)
+            } else {
+                fresh.expiry != 0 && fresh.expiry + 7 * 24 * 3600 < now
+            };
+            if done {
+                let _ = WalletDatabase::remove_mint_quote(&self.0.store, &quote.id).await;
+            }
+        }
     }
 
     /// Ask the mint for a bitcoin address that, once paid, becomes ecash in the wallet.

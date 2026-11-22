@@ -150,6 +150,7 @@ impl Engine {
         let engine = self.clone();
         self.0.runtime.spawn(async move {
             engine.discard_failed_receives().await;
+            engine.settle_deposits().await;
             loop {
                 engine.upkeep().await;
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
