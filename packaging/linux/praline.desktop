@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Praline
+GenericName=Cashu wallet
+Comment=A Cashu wallet for desktop and Android
+Exec=praline %u
+Icon=dev.praline.wallet
+Terminal=false
+Categories=Finance;Utility;
+Keywords=cashu;bitcoin;lightning;cassis;wallet;
+StartupNotify=true
+StartupWMClass=dev.praline.wallet

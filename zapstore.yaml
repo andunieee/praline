@@ -1,0 +1,21 @@
+# Zapstore listing for the Android app. The zapstore job in .github/workflows/release.yml publishes the .apk of each
+# v* GitHub release.
+repository: https://github.com/andunieee/praline
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: '^praline-android-.*\.apk$'
+name: Praline
+summary: A Cashu wallet for desktop and Android
+description: |
+  Praline is a Cashu wallet drawn with Freya. It keeps the mints you add with their balances, proofs and
+  transactions, sends and receives cashu tokens, and deposits and withdraws over Lightning or onchain where the
+  mint supports it. It pays Cassis orders through the Cassis Order Protocol, and a cop:// link opens the wallet's
+  own payment portal so someone can pay it. One recovery phrase covers the wallet and the Cassis keys.
+license: MIT OR Apache-2.0
+website: https://github.com/andunieee/praline
+icon: packaging/icons/512.png
+tags:
+  - cashu
+  - bitcoin
+  - lightning
+  - cassis
+  - wallet

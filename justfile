@@ -2,6 +2,17 @@
 desktop:
     cargo run
 
+# Signed release APK in android/app/build/outputs/apk/release (uses ~/android-release/signing.properties when present).
+apk:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+    export ANDROID_SDK_ROOT="$ANDROID_HOME"
+    export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/26.3.11579264}"
+
+    ./android/gradlew -p android assembleRelease
+
 # Build the Android app and install it on every connected adb device.
 android:
     #!/usr/bin/env bash
@@ -35,3 +46,29 @@ android:
         fi
     done
     exit "$failed"
+
+# --- Packages (each on its own OS; see the README) ---
+
+# portable app folder in dist/stage/portable/praline (Linux; also the root the .deb and .rpm install)
+portable:
+    packaging/linux/stage.sh
+
+# .deb in dist/
+deb: portable
+    packaging/linux/deb.sh
+
+# .rpm in dist/
+rpm: portable
+    packaging/linux/rpm.sh
+
+# .AppImage in dist/
+appimage: portable
+    packaging/linux/appimage.sh
+
+# .msi and the portable folder dist\praline (Windows, needs WiX 3)
+msi:
+    powershell -NoProfile -File packaging/windows/msi.ps1
+
+# .dmg in dist/ (macOS)
+dmg:
+    packaging/macos/dmg.sh
