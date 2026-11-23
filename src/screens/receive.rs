@@ -134,6 +134,7 @@ impl Component for ReceiveScreen {
                         rect()
                             .width(Size::fill())
                             .direction(Direction::Horizontal)
+                            .content(Content::flex())
                             .spacing(8.)
                             .child(mode("Set the amount", false))
                             .child(mode("Payer chooses", true)),
