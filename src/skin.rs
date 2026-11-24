@@ -22,7 +22,8 @@ use crate::ui::{
     palette,
 };
 
-/// The look of a COP page: flat surfaces, no frames, the wallet's accent for the main action.
+/// The look of a COP page: the wallet's surfaces, buttons as wide as their label, the wallet's
+/// accent for the main action.
 pub struct PralineSkin;
 
 impl PralineSkin {
@@ -47,16 +48,18 @@ impl Skin for PralineSkin {
         let style = props.style;
         rect()
             .width(Size::fill())
-            .padding(style.space_medium + 4.)
+            .padding(16.)
             .spacing(style.space_medium)
-            .corner_radius(18.)
+            .corner_radius(16.)
             .background(colors.surface_secondary)
+            // Titled like the wallet's own sections.
             .map(props.title, |el, title| {
                 el.child(
                     label()
                         .font_size(13.)
+                        .font_weight(FontWeight::BOLD)
                         .color(colors.text_secondary)
-                        .text(title),
+                        .text(title.to_uppercase()),
                 )
             })
             .children(props.children)
@@ -65,13 +68,25 @@ impl Skin for PralineSkin {
 
     fn input(&self, props: InputProps) -> Element {
         let on_submit = props.on_submit;
-        Input::new(WritableSetter::new(props.value, props.on_change))
-            .filled()
-            .placeholder(props.placeholder)
-            .multiline(props.multiline)
-            .enabled(props.enabled)
-            .on_submit(move |text: String| on_submit.call(text))
+        // Sunk into the surface with a frame, in the theme's `input` colors: a filled input is
+        // painted in the accent, like the main button.
+        rect()
             .width(Size::fill())
+            // The view puts the field's label only 2px above it.
+            .padding((4., 0., 0., 0.))
+            .child(
+                Input::new(WritableSetter::new(props.value, props.on_change))
+                    .placeholder(props.placeholder)
+                    .multiline(props.multiline)
+                    .enabled(props.enabled)
+                    .on_submit(move |text: String| on_submit.call(text))
+                    .theme_layout(
+                        InputLayoutThemePartial::new()
+                            .corner_radius(CornerRadius::new_all(12.))
+                            .padding(Gaps::new(11., 14., 11., 14.)),
+                    )
+                    .width(Size::fill()),
+            )
             .into_element()
     }
 
@@ -98,11 +113,16 @@ impl Skin for PralineSkin {
                         colors.surface_tertiary
                     })
                     .maybe(props.checked, |el| {
-                        el.child(icon(lucide::check(), 14., colors.background))
+                        el.child(icon(lucide::check(), 14., colors.text_inverse))
                     }),
             )
             .maybe(!props.label.is_empty(), |el| {
-                el.child(label().font_size(15.).text(props.label))
+                el.child(
+                    label()
+                        .font_size(15.)
+                        .color(colors.text_primary)
+                        .text(props.label),
+                )
             })
             .into_element()
     }
@@ -153,26 +173,22 @@ impl Component for SkinButton {
         let colors = palette();
         let mut hovering = use_state(|| false);
         let (background, hover, text) = match self.variant {
-            ButtonVariant::Primary => (ACCENT, ACCENT.with_a(215), colors.background),
-            ButtonVariant::Danger => (NEGATIVE, NEGATIVE.with_a(215), colors.background),
+            ButtonVariant::Primary => (ACCENT, ACCENT.with_a(215), colors.text_inverse),
+            ButtonVariant::Danger => (NEGATIVE, NEGATIVE.with_a(215), colors.text_inverse),
             ButtonVariant::Secondary => (
                 colors.surface_primary,
-                colors.surface_primary.with_a(200),
+                Color::lerp(colors.surface_primary, colors.text_primary, 0.08),
                 colors.text_primary,
             ),
             ButtonVariant::Plain => (Color::TRANSPARENT, colors.surface_secondary, ACCENT),
         };
         let on_press = self.on_press.clone();
-        // Flex fills a column and shares a row with the other buttons; a plain button is only as
-        // wide as its label, so one beside text or a main action doesn't take half the row.
-        let width = match self.variant {
-            ButtonVariant::Plain => Size::auto(),
-            _ => Size::flex(1.),
-        };
+        // As wide as its label, alone in a column or next to others in a row: one stretched across
+        // the page reads as a bar more than as a button.
         rect()
-            .width(width)
-            .padding((13., 16.))
-            .corner_radius(14.)
+            .maybe(self.variant != ButtonVariant::Plain, |el| el.min_width(Size::px(88.)))
+            .padding((12., 20.))
+            .corner_radius(12.)
             .center()
             .background(if hovering() && self.enabled {
                 hover
