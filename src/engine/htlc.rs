@@ -29,7 +29,7 @@ use cdk::{
     },
 };
 
-use super::transactions::cassis_metadata;
+use super::transactions::{cassis_metadata, claim_metadata};
 
 /// Tags the derivation of the key HTLCs are refunded with from the wallet's seed.
 const REFUND_KEY_TAG: &[u8] = b"praline/cassis-htlc-refund";
@@ -362,7 +362,7 @@ impl HtlcReceiver for CdkWallet {
         let options = ReceiveOptions {
             preimages: vec![lowercase_hex::encode(preimage.0)],
             p2pk_signing_keys: vec![self.claim_key.clone()],
-            metadata: cassis_metadata(htlc.payment_hash),
+            metadata: claim_metadata(htlc.payment_hash, &proofs),
             ..Default::default()
         };
         // The ecash goes straight into the wallet.

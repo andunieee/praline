@@ -7,7 +7,7 @@ use crate::{
     app::Route,
     engine::{TxDetail, TxKind, TxStatus},
     fmt,
-    screens::LockedProofs,
+    screens::{LockedProofs, ProofAmounts},
     state::{FlowRequest, PendingFlow, SelectedTx},
     ui::*,
 };
@@ -148,6 +148,10 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
                 .spacing(8.)
                 .child(heading("Cashu"))
                 .child(card(rows))
+        }))
+        .maybe_child((!detail.claimed_proofs.is_empty()).then(|| ProofAmounts {
+            title: "Received HTLC proofs",
+            amounts: detail.claimed_proofs.clone(),
         }))
         .maybe_child((!detail.pending_htlcs.is_empty()).then(|| LockedProofs {
             proofs: detail.pending_htlcs.clone(),

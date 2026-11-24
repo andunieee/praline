@@ -116,6 +116,29 @@ impl Component for HeldProofs {
     }
 }
 
+/// The amounts of proofs a payment claimed, as pills. Only the amounts are kept: receiving swaps
+/// the proofs for new ones.
+#[derive(PartialEq)]
+pub struct ProofAmounts {
+    pub title: &'static str,
+    pub amounts: Vec<u64>,
+}
+
+impl Component for ProofAmounts {
+    fn render(&self) -> impl IntoElement {
+        rect()
+            .width(Size::fill())
+            .spacing(8.)
+            .child(heading(self.title))
+            .child(pills(
+                self.amounts
+                    .iter()
+                    .map(|&amount| proof_pill(fmt::sats(amount), None, false, false).into_element())
+                    .collect(),
+            ))
+    }
+}
+
 /// HTLC-locked proofs waiting to be claimed or refunded. With `link`, the details of one lead to
 /// the payment that locked it.
 #[derive(PartialEq)]

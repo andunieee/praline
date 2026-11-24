@@ -6,6 +6,7 @@ use std::{
 use cdk::{
     cdk_database::WalletDatabase,
     mint_url::MintUrl,
+    nuts::Proof,
     wallet::types::{Transaction, TransactionDirection, TransactionId},
 };
 
@@ -19,10 +20,36 @@ use super::{
 /// The metadata key of the cdk transactions a Cassis payment made, holding its payment hash.
 const CASSIS_PAYMENT: &str = "cassis_payment";
 
+/// The metadata key of the cdk receive that claimed a Cassis payment's HTLCs, holding the
+/// amounts of the proofs claimed.
+const CASSIS_PROOFS: &str = "cassis_proofs";
+
 /// Metadata that ties a cdk transaction to the Cassis payment `payment_hash`: the activity list
 /// hides it, and the payment shows it among its details.
 pub(crate) fn cassis_metadata(payment_hash: impl ToString) -> HashMap<String, String> {
     HashMap::from([(CASSIS_PAYMENT.to_owned(), payment_hash.to_string())])
+}
+
+/// Metadata for the cdk receive that claims the HTLC `proofs` of `payment_hash`. cdk swaps the
+/// proofs for new ones, so their amounts are kept here for the payment's details.
+pub(crate) fn claim_metadata(
+    payment_hash: impl ToString,
+    proofs: &[Proof],
+) -> HashMap<String, String> {
+    let mut metadata = cassis_metadata(payment_hash);
+    let amounts: Vec<u64> = proofs.iter().map(|p| u64::from(p.amount)).collect();
+    if let Ok(amounts) = serde_json::to_string(&amounts) {
+        metadata.insert(CASSIS_PROOFS.to_owned(), amounts);
+    }
+    metadata
+}
+
+/// The amounts of the HTLC proofs a received payment claimed, if it was recorded with them.
+fn claimed_proofs(t: &Transaction) -> Vec<u64> {
+    t.metadata
+        .get(CASSIS_PROOFS)
+        .and_then(|amounts| serde_json::from_str(amounts).ok())
+        .unwrap_or_default()
 }
 
 /// What kind of money movement a transaction was.
@@ -100,6 +127,9 @@ pub struct TxDetail {
     pub cop_session: Option<CopSession>,
     /// The HTLC proofs the payment locked that are still waiting to be claimed or refunded.
     pub pending_htlcs: Vec<LockedProofView>,
+    /// The amounts of the HTLC proofs a received payment claimed, biggest first. cdk swaps them
+    /// for new proofs on receipt, so only their amounts are kept.
+    pub claimed_proofs: Vec<u64>,
     /// The ecash a Cassis payment moved in the cdk wallet, oldest first: the tokens it locked,
     /// claimed or took back by refund.
     pub cashu: Vec<TxView>,
@@ -227,16 +257,25 @@ impl Engine {
                     CassisDirection::Sent => engine.locked_proofs(|_, hash| hash == id)?,
                     CassisDirection::Received => Vec::new(),
                 };
-                let mut cashu: Vec<TxView> = engine
+                let related: Vec<Transaction> = engine
                     .0
                     .store
                     .list_transactions(MintUrl::from_str(&t.mint_url).ok(), None, None)
                     .await
                     .map_err(|e| e.to_string())?
-                    .iter()
+                    .into_iter()
                     .filter(|c| c.metadata.get(CASSIS_PAYMENT) == Some(&id))
-                    .map(cdk_view)
                     .collect();
+                let mut claimed_proofs = match t.direction {
+                    CassisDirection::Received => related
+                        .iter()
+                        .filter(|c| c.direction == TransactionDirection::Incoming)
+                        .flat_map(claimed_proofs)
+                        .collect(),
+                    CassisDirection::Sent => Vec::new(),
+                };
+                claimed_proofs.sort_unstable_by(|a, b| b.cmp(a));
+                let mut cashu: Vec<TxView> = related.iter().map(cdk_view).collect();
                 cashu.sort_by_key(|v| v.at);
                 return Ok(TxDetail {
                     view: cassis_view(&t),
@@ -249,6 +288,7 @@ impl Engine {
                     expires_at: Some(t.expires_at),
                     cop_session,
                     pending_htlcs,
+                    claimed_proofs,
                     cashu,
                 });
             }
@@ -272,6 +312,7 @@ impl Engine {
                 expires_at: None,
                 cop_session: None,
                 pending_htlcs: Vec::new(),
+                claimed_proofs: Vec::new(),
                 cashu: Vec::new(),
             })
         })
