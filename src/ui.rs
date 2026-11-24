@@ -364,6 +364,9 @@ const MAX_DIGITS: usize = 10;
 pub struct AmountKeypad {
     pub amount: State<u64>,
     pub presets: &'static [u64],
+    /// Whether `0` means the payer chooses the amount: the display says so instead of showing `0`,
+    /// and a preset sets it back to `0`.
+    pub variable: bool,
 }
 
 impl Component for AmountKeypad {
@@ -371,6 +374,7 @@ impl Component for AmountKeypad {
         let mut amount = self.amount;
         let colors = palette();
         let value = amount();
+        let choosing = self.variable && value == 0;
         let press_key = move |key: Key| {
             let current = amount();
             let next = match key {
@@ -395,17 +399,29 @@ impl Component for AmountKeypad {
                         label()
                             .font_size(44.)
                             .font_weight(FontWeight::BOLD)
-                            .color(if value == 0 {
+                            .color(if value == 0 && !choosing {
                                 colors.text_placeholder
                             } else {
                                 colors.text_primary
                             })
-                            .text(fmt::sats(value)),
+                            .text(if choosing {
+                                "Payer chooses".to_owned()
+                            } else {
+                                fmt::sats(value)
+                            }),
                     )
                     .child(
                         rect()
                             .horizontal()
+                            .content(Content::wrap_spacing(8.))
                             .spacing(8.)
+                            .maybe_child(self.variable.then(|| {
+                                Chip::new()
+                                    .cursor(CursorIcon::Pointer)
+                                    .selected(value == 0)
+                                    .on_press(move |_| amount.set(0))
+                                    .child("Payer chooses")
+                            }))
                             .children(self.presets.iter().map(|&preset| {
                                 Chip::new()
                                     .cursor(CursorIcon::Pointer)

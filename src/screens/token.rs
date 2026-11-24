@@ -63,6 +63,7 @@ impl Component for SendTokenScreen {
                 .child(AmountKeypad {
                     amount,
                     presets: PRESETS,
+                    variable: false,
                 })
                 .child(
                     wide_button(if busy() { "Making the token…" } else { "Create token" })

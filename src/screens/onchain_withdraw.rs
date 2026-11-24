@@ -111,6 +111,7 @@ impl Component for OnchainWithdrawScreen {
                 .child(AmountKeypad {
                     amount,
                     presets: PRESETS,
+                    variable: false,
                 })
                 .child(
                     wide_button(if busy() { "Asking the mint…" } else { "Continue" })

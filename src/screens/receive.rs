@@ -36,8 +36,6 @@ impl Component for ReceiveScreen {
         let refresh = use_refresh();
         let amount = use_state(|| 0u64);
         let memo = use_state(String::new);
-        // Whether the payer chooses the amount, and the page of the link asks them for it.
-        let mut payer_chooses = use_state(|| false);
         let mut chosen = use_state(|| 0usize);
         let mut stage = use_state(|| Stage::Asking);
         let mut busy = use_state(|| false);
@@ -63,8 +61,8 @@ impl Component for ReceiveScreen {
             let (engine, current) = (engine.clone(), current.clone());
             move |_| {
                 let Some(mint) = current.clone() else { return };
-                let sats = (!payer_chooses()).then(|| amount());
-                if sats == Some(0) || busy() {
+                let sats = (amount() > 0).then(|| amount());
+                if busy() {
                     return;
                 }
                 busy.set(true);
@@ -111,39 +109,13 @@ impl Component for ReceiveScreen {
             }
             (Stage::Asking, Some(list)) => {
                 let colors = palette();
-                let mode = |text: &'static str, chooses: bool| {
-                    rect()
-                        .width(Size::flex(1.))
-                        .padding((10., 12.))
-                        .corner_radius(12.)
-                        .main_align(Alignment::center())
-                        .cross_align(Alignment::center())
-                        .background(if payer_chooses() == chooses {
-                            ACCENT.with_a(40)
-                        } else {
-                            colors.surface_tertiary
-                        })
-                        .cursor(CursorIcon::Pointer)
-                        .on_press(move |_| payer_chooses.set(chooses))
-                        .child(label().max_lines(1).text(text))
-                };
                 rect()
                     .width(Size::fill())
                     .spacing(16.)
-                    .child(
-                        rect()
-                            .width(Size::fill())
-                            .direction(Direction::Horizontal)
-                            .content(Content::flex())
-                            .spacing(8.)
-                            .child(mode("Set the amount", false))
-                            .child(mode("Payer chooses", true)),
-                    )
-                    .maybe(!payer_chooses(), |el| {
-                        el.child(AmountKeypad {
-                            amount,
-                            presets: PRESETS,
-                        })
+                    .child(AmountKeypad {
+                        amount,
+                        presets: PRESETS,
+                        variable: true,
                     })
                     .child(
                         Input::new(memo)
@@ -177,7 +149,7 @@ impl Component for ReceiveScreen {
                     .child(
                         wide_button(if busy() { "Making the link…" } else { "Create link" })
                             .filled()
-                            .enabled((payer_chooses() || amount() > 0) && current.is_some() && !busy())
+                            .enabled(current.is_some() && !busy())
                             .on_press(create),
                     )
                     .into_element()
