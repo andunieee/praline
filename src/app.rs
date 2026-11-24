@@ -1,27 +1,10 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::*,
-};
+use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
     engine::Engine,
     screens::*,
-    state::{
-        PendingFlow,
-        PendingInvoice,
-        Refresh,
-        SelectedMint,
-        SelectedTx,
-    },
-    ui::{
-        ACCENT,
-        bump,
-        icon,
-        notice,
-        palette,
-        NEGATIVE,
-    },
+    state::{PendingFlow, PendingInvoice, Refresh, SelectedMint, SelectedTx},
+    ui::{ACCENT, NEGATIVE, bump, icon, notice, palette},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
@@ -76,9 +59,17 @@ pub fn wallet_theme(dark: bool) -> Theme {
             ..LIGHT_COLORS
         }
     };
-    let hover = Color::lerp(theme.colors.surface_primary, theme.colors.text_primary, 0.08);
+    let hover = Color::lerp(
+        theme.colors.surface_primary,
+        theme.colors.text_primary,
+        0.08,
+    );
     for key in ["button", "outline_button"] {
-        let color = if key == "button" { "text_primary" } else { "primary" };
+        let color = if key == "button" {
+            "text_primary"
+        } else {
+            "primary"
+        };
         theme.set(
             key,
             ButtonColorsThemePreference {
@@ -148,8 +139,7 @@ fn dirs_next() -> std::path::PathBuf {
     std::env::var_os("PRALINE_HOME")
         .map(Into::into)
         .or_else(|| {
-            std::env::var_os("XDG_DATA_HOME")
-                .map(|d| std::path::PathBuf::from(d).join("praline"))
+            std::env::var_os("XDG_DATA_HOME").map(|d| std::path::PathBuf::from(d).join("praline"))
         })
         .or_else(|| {
             std::env::var_os("HOME")
@@ -197,7 +187,10 @@ pub fn app() -> impl IntoElement {
             .theme_background()
             .padding(24.)
             .center()
-            .child(notice(format!("The wallet could not start: {error}"), NEGATIVE))
+            .child(notice(
+                format!("The wallet could not start: {error}"),
+                NEGATIVE,
+            ))
             .into_element(),
     }
 }

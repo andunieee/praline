@@ -1,8 +1,4 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     engine::{Deposit, DepositState, Engine},
@@ -22,7 +18,13 @@ enum Stage {
 }
 
 /// Show `deposit` and wait for it to be paid, for as long as the screen is open.
-fn watch(engine: Engine, url: String, deposit: Deposit, mut stage: State<Stage>, refresh: State<u64>) {
+fn watch(
+    engine: Engine,
+    url: String,
+    deposit: Deposit,
+    mut stage: State<Stage>,
+    refresh: State<u64>,
+) {
     let quote = deposit.quote_id.clone();
     stage.set(Stage::Waiting(deposit));
     spawn(async move {
@@ -31,7 +33,9 @@ fn watch(engine: Engine, url: String, deposit: Deposit, mut stage: State<Stage>,
                 bump(refresh);
                 stage.set(Stage::Done(received));
             }
-            Ok(_) => stage.set(Stage::Failed("The invoice expired before it was paid.".into())),
+            Ok(_) => stage.set(Stage::Failed(
+                "The invoice expired before it was paid.".into(),
+            )),
             Err(e) => stage.set(Stage::Failed(e)),
         }
     });
@@ -85,21 +89,32 @@ impl Component for DepositScreen {
         let pending_list = match &*pending.state().read() {
             FutureState::Fulfilled(Ok(deposits)) if !deposits.is_empty() => Some(section(
                 "Pending",
-                rect().width(Size::fill()).children(deposits.iter().enumerate().map(|(i, d)| {
-                    let (engine, url, deposit) = (engine.clone(), url.clone(), d.clone());
-                    rect()
-                        .key(d.quote_id.clone())
-                        .width(Size::fill())
-                        .maybe(i > 0, |el| el.child(divider()))
-                        .child(
-                            kv_row(fmt::sats(d.amount_sat), format!("expires {}", fmt::relative(d.expiry)))
+                rect()
+                    .width(Size::fill())
+                    .children(deposits.iter().enumerate().map(|(i, d)| {
+                        let (engine, url, deposit) = (engine.clone(), url.clone(), d.clone());
+                        rect()
+                            .key(d.quote_id.clone())
+                            .width(Size::fill())
+                            .maybe(i > 0, |el| el.child(divider()))
+                            .child(
+                                kv_row(
+                                    fmt::sats(d.amount_sat),
+                                    format!("expires {}", fmt::relative(d.expiry)),
+                                )
                                 .cursor(CursorIcon::Pointer)
                                 .on_press(move |_| {
-                                    watch(engine.clone(), url.clone(), deposit.clone(), stage, refresh)
+                                    watch(
+                                        engine.clone(),
+                                        url.clone(),
+                                        deposit.clone(),
+                                        stage,
+                                        refresh,
+                                    )
                                 }),
-                        )
-                        .into_element()
-                })),
+                            )
+                            .into_element()
+                    })),
             )),
             _ => None,
         };
@@ -155,14 +170,10 @@ impl Component for DepositScreen {
                 .width(Size::fill())
                 .spacing(12.)
                 .child(notice(error, NEGATIVE))
-                .child(
-                    wide_button("Try again")
-                        .outline()
-                        .on_press(move |_| {
-                            let mut stage = stage;
-                            stage.set(Stage::Amount);
-                        }),
-                )
+                .child(wide_button("Try again").outline().on_press(move |_| {
+                    let mut stage = stage;
+                    stage.set(Stage::Amount);
+                }))
                 .into_element(),
         };
 
@@ -170,7 +181,12 @@ impl Component for DepositScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Deposit", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }

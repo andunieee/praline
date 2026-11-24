@@ -250,7 +250,12 @@ impl Engine {
                 .map_err(|e| e.to_string())?
             {
                 let cop_session = match &t.cop_session {
-                    Some(session) => engine.0.db.cop_sessions().get(session.clone()).map_err(|e| e.to_string())?,
+                    Some(session) => engine
+                        .0
+                        .db
+                        .cop_sessions()
+                        .get(session.clone())
+                        .map_err(|e| e.to_string())?,
                     None => None,
                 };
                 let pending_htlcs = match t.direction {
@@ -293,7 +298,8 @@ impl Engine {
                 });
             }
 
-            let tx_id = TransactionId::from_str(&id).map_err(|_| "this transaction is gone".to_owned())?;
+            let tx_id =
+                TransactionId::from_str(&id).map_err(|_| "this transaction is gone".to_owned())?;
             let t = engine
                 .0
                 .store

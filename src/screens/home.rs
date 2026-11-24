@@ -1,16 +1,6 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
 
-use crate::{
-    app::Route,
-    engine::MintSummary,
-    fmt,
-    state::SelectedMint,
-    ui::*,
-};
+use crate::{app::Route, engine::MintSummary, fmt, state::SelectedMint, ui::*};
 
 #[derive(PartialEq)]
 pub struct HomeScreen;
@@ -78,15 +68,12 @@ impl Component for HomeScreen {
 }
 
 fn top_bar() -> Rect {
-    rect()
-        .width(Size::fill())
-        .padding((14., 0., 0., 0.))
-        .child(
-            label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text("Mints"),
-        )
+    rect().width(Size::fill()).padding((14., 0., 0., 0.)).child(
+        label()
+            .font_size(22.)
+            .font_weight(FontWeight::BOLD)
+            .text("Mints"),
+    )
 }
 
 const CARD: f32 = 148.;
@@ -135,7 +122,10 @@ impl Component for MintCard {
                 if dragged == target {
                     return;
                 }
-                if engine.set_mint_order(&moved(&order, &dragged, &target)).is_ok() {
+                if engine
+                    .set_mint_order(&moved(&order, &dragged, &target))
+                    .is_ok()
+                {
                     bump(refresh);
                 }
             }
@@ -231,7 +221,11 @@ impl Component for AddTile {
             .cursor(CursorIcon::Pointer)
             .on_press(move |_| adding.set(!adding()))
             .child(icon(
-                if adding() { lucide::x() } else { lucide::plus() },
+                if adding() {
+                    lucide::x()
+                } else {
+                    lucide::plus()
+                },
                 26.,
                 colors.text_secondary,
             ))

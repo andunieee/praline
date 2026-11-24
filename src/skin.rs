@@ -1,26 +1,12 @@
 use std::rc::Rc;
 
-use freya::{
-    icons::lucide,
-    prelude::*,
-};
+use freya::{icons::lucide, prelude::*};
 use freya_hypereffect::{
-    ButtonProps,
-    ButtonVariant,
-    CardProps,
-    CheckboxProps,
-    InputProps,
-    ProgressProps,
-    SharedSkin,
+    ButtonProps, ButtonVariant, CardProps, CheckboxProps, InputProps, ProgressProps, SharedSkin,
     Skin,
 };
 
-use crate::ui::{
-    ACCENT,
-    NEGATIVE,
-    icon,
-    palette,
-};
+use crate::ui::{ACCENT, NEGATIVE, icon, palette};
 
 /// The look of a COP page: the wallet's surfaces, buttons as wide as their label, the wallet's
 /// accent for the main action.
@@ -186,7 +172,9 @@ impl Component for SkinButton {
         // As wide as its label, alone in a column or next to others in a row: one stretched across
         // the page reads as a bar more than as a button.
         rect()
-            .maybe(self.variant != ButtonVariant::Plain, |el| el.min_width(Size::px(88.)))
+            .maybe(self.variant != ButtonVariant::Plain, |el| {
+                el.min_width(Size::px(88.))
+            })
             .padding((12., 20.))
             .corner_radius(12.)
             .center()

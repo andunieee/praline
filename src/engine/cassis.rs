@@ -15,8 +15,8 @@ use super::{
     invoice,
     mints::host_of,
     store::{
-        Blob, BlobKey, CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSessionId, RouteHop,
-        unix_now,
+        Blob, BlobKey, CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSessionId,
+        RouteHop, unix_now,
     },
 };
 
@@ -174,7 +174,11 @@ impl Engine {
         if self.on_cassis(mint_url) {
             return Ok(());
         }
-        let wallet = Arc::new(CdkWallet::new(network.clone(), self.wallet(mint_url)?, &self.0.seed));
+        let wallet = Arc::new(CdkWallet::new(
+            network.clone(),
+            self.wallet(mint_url)?,
+            &self.0.seed,
+        ));
         self.0.node.set_funder(network.clone(), wallet.clone());
         self.0.node.set_receiver(network, wallet);
         // Only now: a mint that failed to open is tried again the next time.
@@ -248,7 +252,12 @@ impl Engine {
                     offer.expires_at,
                 )
             };
-            engine.0.db.cassis_txes().upsert(&row).map_err(|e| e.to_string())?;
+            engine
+                .0
+                .db
+                .cassis_txes()
+                .upsert(&row)
+                .map_err(|e| e.to_string())?;
 
             // The HTLC is funded from the mint's cdk wallet, see [`CdkWallet`].
             let outcome = async {
@@ -281,8 +290,15 @@ impl Engine {
                 Ok(()) => {
                     let after = engine.balance(&mint_url).await.unwrap_or(before);
                     row.status = CassisStatus::Done;
-                    row.fee_sat = before.saturating_sub(after).saturating_sub(offer.amount_sat);
-                    engine.0.db.cassis_txes().upsert(&row).map_err(|e| e.to_string())?;
+                    row.fee_sat = before
+                        .saturating_sub(after)
+                        .saturating_sub(offer.amount_sat);
+                    engine
+                        .0
+                        .db
+                        .cassis_txes()
+                        .upsert(&row)
+                        .map_err(|e| e.to_string())?;
                     Ok(PaidInvoice {
                         amount_sat: offer.amount_sat,
                         fee_sat: row.fee_sat,
@@ -291,7 +307,12 @@ impl Engine {
                 Err(error) => {
                     row.status = CassisStatus::Failed;
                     row.error = Some(error.clone());
-                    engine.0.db.cassis_txes().upsert(&row).map_err(|e| e.to_string())?;
+                    engine
+                        .0
+                        .db
+                        .cassis_txes()
+                        .upsert(&row)
+                        .map_err(|e| e.to_string())?;
                     Err(error)
                 }
             }
@@ -301,7 +322,10 @@ impl Engine {
 
     /// The mints that can receive on one of the `networks` a server offered to pay from, with the
     /// sats it offers.
-    pub async fn receivable_mints(&self, networks: &[String]) -> Result<Vec<(String, String)>, String> {
+    pub async fn receivable_mints(
+        &self,
+        networks: &[String],
+    ) -> Result<Vec<(String, String)>, String> {
         let mut found = Vec::new();
         for summary in self.mints().await? {
             let Some(id) = cassis_network(&summary.url) else {
@@ -324,13 +348,20 @@ impl Engine {
         expires_in: Option<u64>,
         peer: Option<String>,
     ) -> Result<Value, String> {
-        let invoice = self.issue_invoice(mint_url, amount_sat, memo, expires_in, peer).await?;
+        let invoice = self
+            .issue_invoice(mint_url, amount_sat, memo, expires_in, peer)
+            .await?;
         serde_json::to_value(&invoice).map_err(|e| e.to_string())
     }
 
     /// Where the payment of the invoice for `payment_hash` is, once a payer has committed to it.
     pub fn payment_status(&self, payment_hash: &str) -> Option<CassisStatus> {
-        let row = self.0.db.cassis_txes().get(CassisTxHash(payment_hash.to_owned())).ok()??;
+        let row = self
+            .0
+            .db
+            .cassis_txes()
+            .get(CassisTxHash(payment_hash.to_owned()))
+            .ok()??;
         Some(row.status)
     }
 
@@ -379,7 +410,10 @@ impl Engine {
         let Ok(rows) = self.0.db.cassis_txes().all() else {
             return;
         };
-        for mut row in rows.into_iter().filter(|r| r.status == CassisStatus::Pending) {
+        for mut row in rows
+            .into_iter()
+            .filter(|r| r.status == CassisStatus::Pending)
+        {
             let done = hash_bytes(&row.payment_hash.0).is_some_and(|hash| {
                 self.0
                     .node
@@ -410,8 +444,14 @@ mod tests {
     #[test]
     fn normalizes_relays() {
         assert_eq!(normalize_relay("nos.lol").as_deref(), Some("wss://nos.lol"));
-        assert_eq!(normalize_relay("  wss://relay.primal.net/ ").as_deref(), Some("wss://relay.primal.net"));
-        assert_eq!(normalize_relay("ws://localhost:7777").as_deref(), Some("ws://localhost:7777"));
+        assert_eq!(
+            normalize_relay("  wss://relay.primal.net/ ").as_deref(),
+            Some("wss://relay.primal.net")
+        );
+        assert_eq!(
+            normalize_relay("ws://localhost:7777").as_deref(),
+            Some("ws://localhost:7777")
+        );
         assert_eq!(normalize_relay("https://relay.example.com"), None);
         assert_eq!(normalize_relay("wss://"), None);
         assert_eq!(normalize_relay(""), None);

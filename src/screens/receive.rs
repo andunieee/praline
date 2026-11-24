@@ -1,9 +1,6 @@
 use std::time::Duration;
 
-use freya::{
-    icons::lucide,
-    prelude::*,
-};
+use freya::{icons::lucide, prelude::*};
 
 use crate::{
     engine::{ReceiveLink, store::CassisStatus},
@@ -83,9 +80,11 @@ impl Component for ReceiveScreen {
                                 if !matches!(*stage.read(), Stage::Waiting(..)) {
                                     return;
                                 }
-                                let paid = engine.link_invoices(&request).into_iter().find(|invoice| {
-                                    engine.payment_status(&invoice.payment_hash) == Some(CassisStatus::Done)
-                                });
+                                let paid =
+                                    engine.link_invoices(&request).into_iter().find(|invoice| {
+                                        engine.payment_status(&invoice.payment_hash)
+                                            == Some(CassisStatus::Done)
+                                    });
                                 if let Some(invoice) = paid {
                                     bump(refresh);
                                     stage.set(Stage::Done(invoice.amount_sat));
@@ -102,115 +101,127 @@ impl Component for ReceiveScreen {
             }
         };
 
-        let body: Element = match (stage.read().clone(), list) {
-            (Stage::Asking, None) => loading().into_element(),
-            (Stage::Asking, Some(list)) if list.is_empty() => {
-                empty_state("Add a mint on Cassis to receive payments.").into_element()
-            }
-            (Stage::Asking, Some(list)) => {
-                let colors = palette();
-                rect()
-                    .width(Size::fill())
-                    .spacing(16.)
-                    .child(AmountKeypad {
-                        amount,
-                        presets: PRESETS,
-                        variable: true,
-                    })
-                    .child(
-                        Input::new(memo)
-                            .width(Size::fill())
-                            .placeholder("What it is for (optional)"),
-                    )
-                    .maybe(list.len() > 1, |el| {
-                        el.child(
-                            rect()
+        let body: Element =
+            match (stage.read().clone(), list) {
+                (Stage::Asking, None) => loading().into_element(),
+                (Stage::Asking, Some(list)) if list.is_empty() => {
+                    empty_state("Add a mint on Cassis to receive payments.").into_element()
+                }
+                (Stage::Asking, Some(list)) => {
+                    let colors = palette();
+                    rect()
+                        .width(Size::fill())
+                        .spacing(16.)
+                        .child(AmountKeypad {
+                            amount,
+                            presets: PRESETS,
+                            variable: true,
+                        })
+                        .child(
+                            Input::new(memo)
                                 .width(Size::fill())
-                                .spacing(6.)
-                                .child(label().font_size(13.).color(colors.text_secondary).text("Receive at"))
-                                .children(list.iter().enumerate().map(|(i, mint)| {
-                                    rect()
-                                        .key(mint.url.clone())
-                                        .width(Size::fill())
-                                        .padding((10., 12.))
-                                        .corner_radius(12.)
-                                        .background(if chosen() == i {
-                                            ACCENT.with_a(40)
-                                        } else {
-                                            colors.surface_tertiary
-                                        })
-                                        .cursor(CursorIcon::Pointer)
-                                        .on_press(move |_| chosen.set(i))
-                                        .child(label().max_lines(1).text(mint.title()))
-                                        .into_element()
-                                })),
+                                .placeholder("What it is for (optional)"),
                         )
-                    })
-                    .child(
-                        wide_button(if busy() { "Making the link…" } else { "Create link" })
+                        .maybe(list.len() > 1, |el| {
+                            el.child(
+                                rect()
+                                    .width(Size::fill())
+                                    .spacing(6.)
+                                    .child(
+                                        label()
+                                            .font_size(13.)
+                                            .color(colors.text_secondary)
+                                            .text("Receive at"),
+                                    )
+                                    .children(list.iter().enumerate().map(|(i, mint)| {
+                                        rect()
+                                            .key(mint.url.clone())
+                                            .width(Size::fill())
+                                            .padding((10., 12.))
+                                            .corner_radius(12.)
+                                            .background(if chosen() == i {
+                                                ACCENT.with_a(40)
+                                            } else {
+                                                colors.surface_tertiary
+                                            })
+                                            .cursor(CursorIcon::Pointer)
+                                            .on_press(move |_| chosen.set(i))
+                                            .child(label().max_lines(1).text(mint.title()))
+                                            .into_element()
+                                    })),
+                            )
+                        })
+                        .child(
+                            wide_button(if busy() {
+                                "Making the link…"
+                            } else {
+                                "Create link"
+                            })
                             .filled()
                             .enabled(current.is_some() && !busy())
                             .on_press(create),
+                        )
+                        .into_element()
+                }
+                (Stage::Waiting(link, sats), _) => rect()
+                    .width(Size::fill())
+                    .spacing(16.)
+                    .cross_align(Alignment::center())
+                    .child(
+                        label()
+                            .font_size(28.)
+                            .font_weight(FontWeight::BOLD)
+                            .text(sats.map_or("Any amount".to_owned(), fmt::sats)),
                     )
-                    .into_element()
-            }
-            (Stage::Waiting(link, sats), _) => rect()
-                .width(Size::fill())
-                .spacing(16.)
-                .cross_align(Alignment::center())
-                .child(
-                    label()
-                        .font_size(28.)
-                        .font_weight(FontWeight::BOLD)
-                        .text(sats.map_or("Any amount".to_owned(), fmt::sats)),
-                )
-                .child(QrCard { data: link.uri })
-                .child(
-                    label()
-                        .font_size(13.)
-                        .color(palette().text_secondary)
-                        .text("Keep the app open until you are paid: the link is answered from here."),
-                )
-                .child(
-                    wide_button("Cancel")
-                        .flat()
-                        .on_press(move |_| stage.set(Stage::Asking)),
-                )
-                .into_element(),
-            (Stage::Done(received), _) => rect()
-                .width(Size::fill())
-                .padding((24., 0.))
-                .spacing(14.)
-                .center()
-                .child(icon_badge(lucide::check(), 72., Color::WHITE, POSITIVE))
-                .child(
-                    label()
-                        .font_size(24.)
-                        .font_weight(FontWeight::BOLD)
-                        .text(format!("Received {}", fmt::sats(received))),
-                )
-                .child(
-                    wide_button("Done")
-                        .filled()
-                        .on_press(move |_| stage.set(Stage::Asking)),
-                )
-                .into_element(),
-            (Stage::Failed(error), _) => rect()
-                .width(Size::fill())
-                .spacing(12.)
-                .child(notice(error, NEGATIVE))
-                .child(
-                    wide_button("Try again")
-                        .outline()
-                        .on_press(move |_| stage.set(Stage::Asking)),
-                )
-                .into_element(),
-        };
+                    .child(QrCard { data: link.uri })
+                    .child(label().font_size(13.).color(palette().text_secondary).text(
+                        "Keep the app open until you are paid: the link is answered from here.",
+                    ))
+                    .child(
+                        wide_button("Cancel")
+                            .flat()
+                            .on_press(move |_| stage.set(Stage::Asking)),
+                    )
+                    .into_element(),
+                (Stage::Done(received), _) => rect()
+                    .width(Size::fill())
+                    .padding((24., 0.))
+                    .spacing(14.)
+                    .center()
+                    .child(icon_badge(lucide::check(), 72., Color::WHITE, POSITIVE))
+                    .child(
+                        label()
+                            .font_size(24.)
+                            .font_weight(FontWeight::BOLD)
+                            .text(format!("Received {}", fmt::sats(received))),
+                    )
+                    .child(
+                        wide_button("Done")
+                            .filled()
+                            .on_press(move |_| stage.set(Stage::Asking)),
+                    )
+                    .into_element(),
+                (Stage::Failed(error), _) => rect()
+                    .width(Size::fill())
+                    .spacing(12.)
+                    .child(notice(error, NEGATIVE))
+                    .child(
+                        wide_button("Try again")
+                            .outline()
+                            .on_press(move |_| stage.set(Stage::Asking)),
+                    )
+                    .into_element(),
+            };
 
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Receive", false))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
     }
 }

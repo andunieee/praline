@@ -26,9 +26,9 @@ use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
 pub use mints::{Deposit, DepositState, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
-pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
 pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
+pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
 
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]
@@ -126,7 +126,10 @@ impl Engine {
             // One is enough: what changed is read again whole.
             changes: async_channel::bounded(1),
         }));
-        engine.0.node.set_preimage_releaser(invoice::releaser(&engine.0));
+        engine
+            .0
+            .node
+            .set_preimage_releaser(invoice::releaser(&engine.0));
         engine.run_blocking(engine.clone().reopen_networks());
         engine.0.runtime.spawn(engine.clone().open_portal());
         engine.spawn_upkeep();
@@ -143,7 +146,13 @@ impl Engine {
 
     /// The twelve words that recover the wallet's keys.
     pub fn recovery_phrase(&self) -> String {
-        self.0.home.lock().unwrap_or_else(|e| e.into_inner()).config.mnemonic.clone()
+        self.0
+            .home
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .mnemonic
+            .clone()
     }
 
     /// The runtime, for what needs one of its own (the order flows).
@@ -216,7 +225,8 @@ impl Engine {
             let Ok(wallet) = self.wallet(url.trim_end_matches('/')) else {
                 continue;
             };
-            match htlc::discard_failed_receives(&wallet, |saga, _| saga.updated_at < settled).await {
+            match htlc::discard_failed_receives(&wallet, |saga, _| saga.updated_at < settled).await
+            {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("discarded {n} failed receives at {url}"),
                 Err(error) => tracing::warn!("discarding failed receives at {url}: {error}"),
@@ -260,7 +270,9 @@ mod tests {
         println!("token {token}");
         let balance = engine.run_blocking(engine.balance(&mint.url)).unwrap();
         assert!(balance <= 70, "{balance}");
-        let (_, back) = engine.run_blocking(engine.receive_token(&token)).expect("receive");
+        let (_, back) = engine
+            .run_blocking(engine.receive_token(&token))
+            .expect("receive");
         assert!((29..=30).contains(&back), "{back}");
 
         let txs = engine.run_blocking(engine.transactions(None)).unwrap();
@@ -274,7 +286,10 @@ mod tests {
     /// Ask about a deposit until it is received. Returns the sats.
     fn wait_for_deposit(engine: &Engine, url: &str, quote_id: &str) -> u64 {
         loop {
-            match engine.run_blocking(engine.check_deposit(url, quote_id)).expect("deposit") {
+            match engine
+                .run_blocking(engine.check_deposit(url, quote_id))
+                .expect("deposit")
+            {
                 DepositState::Received(sats) => return sats,
                 DepositState::Waiting => std::thread::sleep(std::time::Duration::from_secs(2)),
                 DepositState::Expired => panic!("the invoice expired"),
@@ -300,7 +315,9 @@ mod tests {
         };
         let (payee, payee_mint, payee_dir) = start("payee");
         let (payer, payer_mint, payer_dir) = start("payer");
-        let deposit = payer.run_blocking(payer.start_deposit(&payer_mint, 500)).unwrap();
+        let deposit = payer
+            .run_blocking(payer.start_deposit(&payer_mint, 500))
+            .unwrap();
         wait_for_deposit(&payer, &payer_mint, &deposit.quote_id);
 
         // Pay the first invoice the link's flow sends, doing `act` to the page until it does.
@@ -309,8 +326,12 @@ mod tests {
                 .run_blocking(payee.receive_link(&payee_mint, amount, Some("A test".into())))
                 .expect("link");
             println!("link {}", link.uri);
-            let mut session =
-                CopSession::open(&payer.handle(), CopUri::parse(&link.uri).unwrap(), None, None);
+            let mut session = CopSession::open(
+                &payer.handle(),
+                CopUri::parse(&link.uri).unwrap(),
+                None,
+                None,
+            );
             let incoming = session.incoming();
             let offer = 'wait: {
                 for _ in 0..120 {
@@ -332,15 +353,21 @@ mod tests {
                 }
                 panic!("no invoice came");
             };
-            let offer = payer.run_blocking(payer.offer(offer.invoice)).expect("offer");
+            let offer = payer
+                .run_blocking(payer.offer(offer.invoice))
+                .expect("offer");
             payer
                 .run_blocking(payer.pay(&offer, &payer_mint, PaymentNotes::default()))
                 .expect("pay");
             for _ in 0..30 {
                 payee.run_blocking(payee.reconcile_cassis());
-                let paid = payee.link_invoices(&link.request).into_iter().find(|invoice| {
-                    payee.payment_status(&invoice.payment_hash) == Some(store::CassisStatus::Done)
-                });
+                let paid = payee
+                    .link_invoices(&link.request)
+                    .into_iter()
+                    .find(|invoice| {
+                        payee.payment_status(&invoice.payment_hash)
+                            == Some(store::CassisStatus::Done)
+                    });
                 if let Some(invoice) = paid {
                     return invoice.amount_sat;
                 }
@@ -381,7 +408,9 @@ mod tests {
         let mint = engine
             .run_blocking(engine.add_mint("https://testnut.cashudevkit.org"))
             .expect("add mint");
-        let deposit = engine.run_blocking(engine.start_deposit(&mint.url, 3000)).unwrap();
+        let deposit = engine
+            .run_blocking(engine.start_deposit(&mint.url, 3000))
+            .unwrap();
         wait_for_deposit(&engine, &mint.url, &deposit.quote_id);
 
         let mut session = CopSession::open(&engine.handle(), uri, None, None);
@@ -395,7 +424,8 @@ mod tests {
                     return;
                 }
                 let next = engine.run_blocking(async {
-                    tokio::time::timeout(std::time::Duration::from_millis(500), incoming.recv()).await
+                    tokio::time::timeout(std::time::Duration::from_millis(500), incoming.recv())
+                        .await
                 });
                 if let Ok(Ok(event)) = next {
                     session.handle(event);
@@ -429,8 +459,13 @@ mod tests {
         else {
             unreachable!()
         };
-        let offer = engine.run_blocking(engine.offer(offer.invoice)).expect("offer");
-        println!("offer: {} sat, options {:?}", offer.amount_sat, offer.options);
+        let offer = engine
+            .run_blocking(engine.offer(offer.invoice))
+            .expect("offer");
+        println!(
+            "offer: {} sat, options {:?}",
+            offer.amount_sat, offer.options
+        );
         let paid = engine
             .run_blocking(engine.pay(
                 &offer,
@@ -447,13 +482,18 @@ mod tests {
         for tx in &txs {
             println!("{tx:?}");
         }
-        assert!(txs.iter().any(|t| t.kind == TxKind::CassisSent && t.status == TxStatus::Done));
+        assert!(
+            txs.iter()
+                .any(|t| t.kind == TxKind::CassisSent && t.status == TxStatus::Done)
+        );
 
         // The server then offers a refund when asked.
         pump(&mut session, &mut events, &|s, _| find(&s.tree(), "refund"));
         session.act("refund", "onPress");
         pump(&mut session, &mut events, &|_, events| {
-            events.iter().any(|e| matches!(e, CopEvent::InvoiceRequest(_)))
+            events
+                .iter()
+                .any(|e| matches!(e, CopEvent::InvoiceRequest(_)))
         });
         let Some(CopEvent::InvoiceRequest(request)) = events
             .iter()

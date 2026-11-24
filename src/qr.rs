@@ -16,8 +16,18 @@ pub struct Luma {
 
 /// The frame `src` (`RGBA8888`, `stride` bytes a row) turned `rotation` degrees clockwise, and its
 /// brightness.
-pub fn upright(src: &[u8], width: usize, height: usize, stride: usize, rotation: u32) -> (Frame, Luma) {
-    let (out_w, out_h) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
+pub fn upright(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    rotation: u32,
+) -> (Frame, Luma) {
+    let (out_w, out_h) = if rotation % 180 == 90 {
+        (height, width)
+    } else {
+        (width, height)
+    };
     let mut rgba = vec![0; out_w * out_h * 4];
     let mut pixels = vec![0; out_w * out_h];
     for y in 0..height {
@@ -33,8 +43,8 @@ pub fn upright(src: &[u8], width: usize, height: usize, stride: usize, rotation:
             let px = &row[x * 4..x * 4 + 4];
             rgba[at * 4..at * 4 + 3].copy_from_slice(&px[..3]);
             rgba[at * 4 + 3] = 255;
-            pixels[at] =
-                ((u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29) >> 8) as u8;
+            pixels[at] = ((u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29)
+                >> 8) as u8;
         }
     }
     let frame = Frame {
@@ -75,14 +85,26 @@ mod tests {
         let blue_red = [0, 0, 255, 255, 255, 0, 0, 255];
 
         let (frame, luma) = upright(&src, 2, 1, 10, 0);
-        assert_eq!((frame.width, frame.height, frame.rgba), (2, 1, red_blue.to_vec()));
+        assert_eq!(
+            (frame.width, frame.height, frame.rgba),
+            (2, 1, red_blue.to_vec())
+        );
         assert_eq!(luma.pixels, [76, 28]);
         let (frame, _) = upright(&src, 2, 1, 10, 90);
-        assert_eq!((frame.width, frame.height, frame.rgba), (1, 2, red_blue.to_vec()));
+        assert_eq!(
+            (frame.width, frame.height, frame.rgba),
+            (1, 2, red_blue.to_vec())
+        );
         let (frame, _) = upright(&src, 2, 1, 10, 180);
-        assert_eq!((frame.width, frame.height, frame.rgba), (2, 1, blue_red.to_vec()));
+        assert_eq!(
+            (frame.width, frame.height, frame.rgba),
+            (2, 1, blue_red.to_vec())
+        );
         let (frame, _) = upright(&src, 2, 1, 10, 270);
-        assert_eq!((frame.width, frame.height, frame.rgba), (1, 2, blue_red.to_vec()));
+        assert_eq!(
+            (frame.width, frame.height, frame.rgba),
+            (1, 2, blue_red.to_vec())
+        );
     }
 
     /// A camera-sized RGBA frame, `stride` bytes a row, with `text` as a QR code in it.
@@ -92,16 +114,23 @@ mod tests {
         let side = code.width();
         // Eight pixels a module, with the quiet zone around it.
         let scale = 8;
-        let (left, top) = ((width - (side + 8) * scale) / 2, (height - (side + 8) * scale) / 2);
+        let (left, top) = (
+            (width - (side + 8) * scale) / 2,
+            (height - (side + 8) * scale) / 2,
+        );
         let mut src = vec![200; stride * height];
         for y in 0..height {
             for x in 0..width {
-                let (mx, my) = ((x as isize - left as isize) / scale as isize - 4, (y as isize - top as isize) / scale as isize - 4);
+                let (mx, my) = (
+                    (x as isize - left as isize) / scale as isize - 4,
+                    (y as isize - top as isize) / scale as isize - 4,
+                );
                 let dark = (0..side as isize).contains(&mx)
                     && (0..side as isize).contains(&my)
                     && modules[my as usize * side + mx as usize] == qrcode::Color::Dark;
                 let value = if dark { 20 } else { 230 };
-                src[y * stride + x * 4..y * stride + x * 4 + 4].copy_from_slice(&[value, value, value, 255]);
+                src[y * stride + x * 4..y * stride + x * 4 + 4]
+                    .copy_from_slice(&[value, value, value, 255]);
             }
         }
         src

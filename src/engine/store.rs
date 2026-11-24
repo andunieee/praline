@@ -237,7 +237,9 @@ impl WalletDatabase<Error> for CdkStore {
         let mut mints = HashMap::new();
         for blob in self.db.blobs().by_kind(MINT.to_owned()).map_err(failed)? {
             let url = blob.key.0.trim_start_matches("mint/").to_owned();
-            let url = url.parse::<MintUrl>().map_err(|e| Error::Internal(e.to_string()))?;
+            let url = url
+                .parse::<MintUrl>()
+                .map_err(|e| Error::Internal(e.to_string()))?;
             mints.insert(url, serde_json::from_slice(&blob.data)?);
         }
         Ok(mints)
@@ -268,13 +270,15 @@ impl WalletDatabase<Error> for CdkStore {
             .all::<MintQuote>(MINT_QUOTE)?
             .into_iter()
             .filter(|quote| {
-                quote.payment_method.to_string() != "bolt11"
-                    || u64::from(quote.amount_issued) == 0
+                quote.payment_method.to_string() != "bolt11" || u64::from(quote.amount_issued) == 0
             })
             .collect())
     }
 
-    async fn get_melt_quote(&self, quote_id: &str) -> Result<Option<cdk::wallet::MeltQuote>, Error> {
+    async fn get_melt_quote(
+        &self,
+        quote_id: &str,
+    ) -> Result<Option<cdk::wallet::MeltQuote>, Error> {
         self.get(MELT_QUOTE, quote_id)
     }
 
@@ -408,7 +412,11 @@ impl WalletDatabase<Error> for CdkStore {
         Ok(next)
     }
 
-    async fn increment_derivation_counter(&self, namespace: &str, count: u32) -> Result<u32, Error> {
+    async fn increment_derivation_counter(
+        &self,
+        namespace: &str,
+        count: u32,
+    ) -> Result<u32, Error> {
         let next = self.get::<u32>(DERIVATION_COUNTER, namespace)?.unwrap_or(0) + count;
         self.put(DERIVATION_COUNTER, namespace, "", &next)?;
         Ok(next)
@@ -449,7 +457,11 @@ impl WalletDatabase<Error> for CdkStore {
     }
 
     async fn add_melt_quote(&self, quote: cdk::wallet::MeltQuote) -> Result<(), Error> {
-        let group = quote.mint_url.as_ref().map(|u| u.to_string()).unwrap_or_default();
+        let group = quote
+            .mint_url
+            .as_ref()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
         self.put(MELT_QUOTE, &quote.id, &group, &quote)
     }
 
@@ -502,7 +514,11 @@ impl WalletDatabase<Error> for CdkStore {
         self.all(SAGA)
     }
 
-    async fn reserve_proofs(&self, ys: Vec<PublicKey>, operation: &uuid::Uuid) -> Result<(), Error> {
+    async fn reserve_proofs(
+        &self,
+        ys: Vec<PublicKey>,
+        operation: &uuid::Uuid,
+    ) -> Result<(), Error> {
         let mut proofs = Vec::with_capacity(ys.len());
         for y in &ys {
             let proof: ProofInfo = self
@@ -538,7 +554,11 @@ impl WalletDatabase<Error> for CdkStore {
             .collect())
     }
 
-    async fn reserve_melt_quote(&self, quote_id: &str, operation: &uuid::Uuid) -> Result<(), Error> {
+    async fn reserve_melt_quote(
+        &self,
+        quote_id: &str,
+        operation: &uuid::Uuid,
+    ) -> Result<(), Error> {
         let mut quote: cdk::wallet::MeltQuote = self
             .get(MELT_QUOTE, quote_id)?
             .ok_or(Error::QuoteNotFound)?;
@@ -560,7 +580,11 @@ impl WalletDatabase<Error> for CdkStore {
         Ok(())
     }
 
-    async fn reserve_mint_quote(&self, quote_id: &str, operation: &uuid::Uuid) -> Result<(), Error> {
+    async fn reserve_mint_quote(
+        &self,
+        quote_id: &str,
+        operation: &uuid::Uuid,
+    ) -> Result<(), Error> {
         let mut quote: MintQuote = self
             .get(MINT_QUOTE, quote_id)?
             .ok_or(Error::QuoteNotFound)?;
@@ -582,11 +606,19 @@ impl WalletDatabase<Error> for CdkStore {
         Ok(())
     }
 
-    async fn kv_read(&self, primary: &str, secondary: &str, key: &str) -> Result<Option<Vec<u8>>, Error> {
+    async fn kv_read(
+        &self,
+        primary: &str,
+        secondary: &str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, Error> {
         Ok(self
             .db
             .blobs()
-            .get(BlobKey(blob_key(KV, &format!("{primary}/{secondary}/{key}"))))
+            .get(BlobKey(blob_key(
+                KV,
+                &format!("{primary}/{secondary}/{key}"),
+            )))
             .map_err(failed)?
             .map(|blob| blob.data))
     }
@@ -645,7 +677,10 @@ impl WalletDatabase<Error> for CdkStore {
         )
     }
 
-    async fn get_p2pk_key(&self, pubkey: &PublicKey) -> Result<Option<types::P2PKSigningKey>, Error> {
+    async fn get_p2pk_key(
+        &self,
+        pubkey: &PublicKey,
+    ) -> Result<Option<types::P2PKSigningKey>, Error> {
         self.get(P2PK, &pubkey.to_hex())
     }
 

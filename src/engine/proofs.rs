@@ -2,11 +2,7 @@ use std::str::FromStr;
 
 use cassis_core::Htlc;
 use cassis_networks::cashu::{HtlcTerms, decode_proofs};
-use cdk::{
-    cdk_database::WalletDatabase,
-    mint_url::MintUrl,
-    nuts::State,
-};
+use cdk::{cdk_database::WalletDatabase, mint_url::MintUrl, nuts::State};
 
 use super::{Engine, cassis::cassis_network};
 
@@ -87,7 +83,13 @@ impl Engine {
         &self,
         keep: impl Fn(&str, &str) -> bool,
     ) -> Result<Vec<LockedProofView>, String> {
-        let payments = self.0.node.db().pending_payments().all().map_err(|e| e.to_string())?;
+        let payments = self
+            .0
+            .node
+            .db()
+            .pending_payments()
+            .all()
+            .map_err(|e| e.to_string())?;
         let mut locked = Vec::new();
         for payment in payments {
             let Ok(htlc) = Htlc::try_from(&payment.htlc) else {

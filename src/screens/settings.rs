@@ -39,7 +39,11 @@ impl Component for SettingsScreen {
                             .width(Size::fill())
                             .padding((12., 0.))
                             .spacing(10.)
-                            .child(Input::new(relays).width(Size::fill()).placeholder("nos.lol, relay.primal.net"))
+                            .child(
+                                Input::new(relays)
+                                    .width(Size::fill())
+                                    .placeholder("nos.lol, relay.primal.net"),
+                            )
                             .maybe_child(relay_message.read().clone().map(|m| match m {
                                 Ok(text) => notice(text, POSITIVE),
                                 Err(text) => notice(text, NEGATIVE),
@@ -52,25 +56,31 @@ impl Component for SettingsScreen {
                                         move |_| {
                                             let list: Vec<String> = relays
                                                 .read()
-                                                .split(|c: char| c == '\n' || c == ',' || c.is_whitespace())
+                                                .split(|c: char| {
+                                                    c == '\n' || c == ',' || c.is_whitespace()
+                                                })
                                                 .filter_map(normalize_relay)
                                                 .collect();
                                             relay_message.set(Some(
-                                                engine.set_relays(list).map(|_| "Saved.".to_owned()),
+                                                engine
+                                                    .set_relays(list)
+                                                    .map(|_| "Saved.".to_owned()),
                                             ));
                                         }
                                     })
                                     .child("Save relays"),
                             )
                             .child(
-                                button().outline().on_press({
-                                    let mut relays = relays;
-                                    move |_| {
-                                        relays.set(DEFAULT_RELAYS.join(", "));
-                                        relay_message.set(None);
-                                    }
-                                })
-                                .child("Use the defaults"),
+                                button()
+                                    .outline()
+                                    .on_press({
+                                        let mut relays = relays;
+                                        move |_| {
+                                            relays.set(DEFAULT_RELAYS.join(", "));
+                                            relay_message.set(None);
+                                        }
+                                    })
+                                    .child("Use the defaults"),
                             ),
                     ))
                     .child(section(

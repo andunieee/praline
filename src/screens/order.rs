@@ -1,31 +1,13 @@
-use std::{
-    cell::RefCell,
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
-use freya::{
-    icons::lucide,
-    prelude::*,
-};
 use crate::skin::PralineSkin;
-use freya_cop::{
-    CopEvent,
-    CopSession,
-    CopView,
-    InvoiceOffer,
-    InvoiceRequest,
-};
+use freya::{icons::lucide, prelude::*};
+use freya_cop::{CopEvent, CopSession, CopView, InvoiceOffer, InvoiceRequest};
 
 use crate::{
     engine::{
-        Engine,
-        PaymentNotes,
-        PaymentOffer,
-        store::{
-            CopSession as StoredSession,
-            CopSessionId,
-            unix_now,
-        },
+        Engine, PaymentNotes, PaymentOffer,
+        store::{CopSession as StoredSession, CopSessionId, unix_now},
     },
     fmt,
     state::PendingFlow,
@@ -62,7 +44,8 @@ impl Component for OrderScreen {
             let engine = engine.clone();
             move || {
                 let request = pending.write().take()?;
-                let session = CopSession::open(&engine.handle(), request.uri, request.session, None);
+                let session =
+                    CopSession::open(&engine.handle(), request.uri, request.session, None);
                 remember(&engine, &session);
                 Some(Rc::new(RefCell::new(session)))
             }
@@ -71,7 +54,11 @@ impl Component for OrderScreen {
             return rect()
                 .expanded()
                 .child(page_header("Order", true))
-                .child(rect().padding(16.).child(notice("There is no order to open.", NEGATIVE)))
+                .child(
+                    rect()
+                        .padding(16.)
+                        .child(notice("There is no order to open.", NEGATIVE)),
+                )
                 .into_element();
         };
 
@@ -125,7 +112,9 @@ impl Component for OrderScreen {
                                             )),
                                     ),
                             )
-                            .child(CopView::new(session.clone(), on_event).skin(PralineSkin::shared())),
+                            .child(
+                                CopView::new(session.clone(), on_event).skin(PralineSkin::shared()),
+                            ),
                     ),
             )
             .maybe_child(sheet.read().clone().map(|s| {
@@ -152,11 +141,7 @@ fn remember(engine: &Engine, session: &CopSession) {
     let _ = engine.db().cop_sessions().upsert(&stored);
 }
 
-fn handle_event(
-    engine: &Engine,
-    mut sheet: State<Option<Sheet>>,
-    event: CopEvent,
-) {
+fn handle_event(engine: &Engine, mut sheet: State<Option<Sheet>>, event: CopEvent) {
     match event {
         CopEvent::Invoice(InvoiceOffer { invoice, memo }) => {
             let engine = engine.clone();
@@ -199,10 +184,18 @@ impl PartialEq for SheetView {
 impl PartialEq for Sheet {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Sheet::Pay { offer: a, memo: x }, Sheet::Pay { offer: b, memo: y }) => a == b && x == y,
+            (Sheet::Pay { offer: a, memo: x }, Sheet::Pay { offer: b, memo: y }) => {
+                a == b && x == y
+            }
             (
-                Sheet::Receive { request: a, mints: x },
-                Sheet::Receive { request: b, mints: y },
+                Sheet::Receive {
+                    request: a,
+                    mints: x,
+                },
+                Sheet::Receive {
+                    request: b,
+                    mints: y,
+                },
             ) => a == b && x == y,
             (Sheet::Message(a), Sheet::Message(b)) => a == b,
             _ => false,
@@ -216,24 +209,20 @@ impl Component for SheetView {
         let card = sheet_card();
 
         match &self.sheet {
-            Sheet::Pay { offer, memo } => overlay(
-                card.child(PayCard {
-                    offer: offer.clone(),
-                    memo: memo.clone(),
-                    state,
-                    peer: self.peer.clone(),
-                    cop_session: Some(self.session.borrow().session().to_owned()),
-                }),
-            ),
-            Sheet::Receive { request, mints } => overlay(
-                card.child(ReceiveCard {
-                    request: request.clone(),
-                    mints: mints.clone(),
-                    state,
-                    session: self.session.clone(),
-                    peer: self.peer.clone(),
-                }),
-            ),
+            Sheet::Pay { offer, memo } => overlay(card.child(PayCard {
+                offer: offer.clone(),
+                memo: memo.clone(),
+                state,
+                peer: self.peer.clone(),
+                cop_session: Some(self.session.borrow().session().to_owned()),
+            })),
+            Sheet::Receive { request, mints } => overlay(card.child(ReceiveCard {
+                request: request.clone(),
+                mints: mints.clone(),
+                state,
+                session: self.session.clone(),
+                peer: self.peer.clone(),
+            })),
             Sheet::Message(result) => overlay(message_card(card, result, state)),
         }
     }
@@ -261,8 +250,11 @@ pub(crate) fn message_card(
         Ok(t) => (t.clone(), POSITIVE),
         Err(e) => (e.clone(), NEGATIVE),
     };
-    card.child(notice(text, color))
-        .child(wide_button("Close").outline().on_press(move |_| state.set(None)))
+    card.child(notice(text, color)).child(
+        wide_button("Close")
+            .outline()
+            .on_press(move |_| state.set(None)),
+    )
 }
 
 /// The wallet's payment screen: amount and payee from the invoice, never from the page.
@@ -298,7 +290,9 @@ impl Component for PayCard {
             };
             let current = current.clone();
             move |_| {
-                let Some(option) = current.clone() else { return };
+                let Some(option) = current.clone() else {
+                    return;
+                };
                 busy.set(true);
                 let (engine, offer, notes) = (engine.clone(), offer.clone(), notes.clone());
                 spawn(async move {
@@ -307,7 +301,11 @@ impl Component for PayCard {
                     busy.set(false);
                     state.set(Some(Sheet::Message(outcome.map(|paid| {
                         if paid.fee_sat > 0 {
-                            format!("Paid {} (fee {})", fmt::sats(paid.amount_sat), fmt::sats(paid.fee_sat))
+                            format!(
+                                "Paid {} (fee {})",
+                                fmt::sats(paid.amount_sat),
+                                fmt::sats(paid.fee_sat)
+                            )
                         } else {
                             format!("Paid {}", fmt::sats(paid.amount_sat))
                         }
@@ -354,7 +352,12 @@ impl Component for PayCard {
                 rect()
                     .width(Size::fill())
                     .spacing(6.)
-                    .child(label().font_size(13.).color(colors.text_secondary).text("Pay from"))
+                    .child(
+                        label()
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .text("Pay from"),
+                    )
                     .children(options.iter().enumerate().map(|(i, option)| {
                         let selected = chosen() == i;
                         rect()
@@ -381,7 +384,11 @@ impl Component for PayCard {
                             )
                             .child(
                                 label()
-                                    .color(if option.enough { colors.text_secondary } else { NEGATIVE })
+                                    .color(if option.enough {
+                                        colors.text_secondary
+                                    } else {
+                                        NEGATIVE
+                                    })
                                     .text(if option.enough {
                                         fmt::sats(option.balance_sat)
                                     } else {
@@ -446,10 +453,16 @@ impl Component for ReceiveCard {
                 self.peer.clone(),
             );
             move |_| {
-                let Some((url, _)) = mints.get(chosen()).cloned() else { return };
+                let Some((url, _)) = mints.get(chosen()).cloned() else {
+                    return;
+                };
                 busy.set(true);
-                let (engine, request, session, peer) =
-                    (engine.clone(), request.clone(), session.clone(), peer.clone());
+                let (engine, request, session, peer) = (
+                    engine.clone(),
+                    request.clone(),
+                    session.clone(),
+                    peer.clone(),
+                );
                 spawn(async move {
                     let outcome = engine
                         .invoice_for_offer(
@@ -476,7 +489,12 @@ impl Component for ReceiveCard {
         rect()
             .width(Size::fill())
             .spacing(14.)
-            .child(label().font_size(13.).color(colors.text_secondary).text("The server offers you"))
+            .child(
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text("The server offers you"),
+            )
             .child(
                 label()
                     .font_size(34.)
@@ -484,7 +502,12 @@ impl Component for ReceiveCard {
                     .color(POSITIVE)
                     .text(fmt::sats(request.amount_sat)),
             )
-            .maybe_child(request.memo.clone().map(|m| kv_row("For", m).into_element()))
+            .maybe_child(
+                request
+                    .memo
+                    .clone()
+                    .map(|m| kv_row("For", m).into_element()),
+            )
             .child(if mints.is_empty() {
                 notice(
                     format!(
@@ -498,7 +521,12 @@ impl Component for ReceiveCard {
                 rect()
                     .width(Size::fill())
                     .spacing(6.)
-                    .child(label().font_size(13.).color(colors.text_secondary).text("Receive at"))
+                    .child(
+                        label()
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .text("Receive at"),
+                    )
                     .children(mints.iter().enumerate().map(|(i, (url, name))| {
                         rect()
                             .key(url.clone())
@@ -518,10 +546,14 @@ impl Component for ReceiveCard {
                     .into_element()
             })
             .child(
-                wide_button(if busy() { "Making the invoice…" } else { "Accept" })
-                    .filled()
-                    .enabled(!mints.is_empty() && !busy())
-                    .on_press(accept),
+                wide_button(if busy() {
+                    "Making the invoice…"
+                } else {
+                    "Accept"
+                })
+                .filled()
+                .enabled(!mints.is_empty() && !busy())
+                .on_press(accept),
             )
             .child(
                 wide_button("Decline")
@@ -531,4 +563,3 @@ impl Component for ReceiveCard {
             )
     }
 }
-

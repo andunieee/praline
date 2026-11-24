@@ -8,54 +8,27 @@
 use std::{
     cell::Cell,
     sync::{
-        Mutex,
-        OnceLock,
-        atomic::{
-            AtomicBool,
-            Ordering,
-        },
-        mpsc::{
-            Receiver,
-            SyncSender,
-            TrySendError,
-            sync_channel,
-        },
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
 };
 
 use freya::{
     elements::image::ImageHandle,
     engine::prelude::AlphaType,
-    prelude::{
-        Bytes,
-        GlobalContexts,
-        State,
-        WritableUtils,
-        use_state,
-    },
+    prelude::{Bytes, GlobalContexts, State, WritableUtils, use_state},
 };
 use jni::{
-    EnvUnowned,
-    JavaVM,
-    jni_sig,
-    jni_str,
-    objects::{
-        JByteBuffer,
-        JObject,
-        JString,
-    },
+    EnvUnowned, JavaVM, jni_sig, jni_str,
+    objects::{JByteBuffer, JObject, JString},
     strings::JNIStr,
 };
 use winit::platform::android::activity::AndroidApp;
 
 use crate::{
     android::post_to_ui,
-    qr::{
-        Frame,
-        Luma,
-        decode,
-        upright,
-    },
+    qr::{Frame, Luma, decode, upright},
 };
 
 /// A scanned code the UI has not taken yet, for a screen that mounts after it was found.
@@ -141,13 +114,20 @@ fn show(frame: Frame) {
     }
     post_to_ui(|_| {
         FRAME_POSTED.store(false, Ordering::SeqCst);
-        let Some(Frame { width, height, rgba }) = FRAME.lock().unwrap().take() else {
+        let Some(Frame {
+            width,
+            height,
+            rgba,
+        }) = FRAME.lock().unwrap().take()
+        else {
             return;
         };
         let Some(mut preview) = PREVIEW.with(Cell::get) else {
             return;
         };
-        if let Some(handle) = ImageHandle::from_rgba(width, height, Bytes::from(rgba), AlphaType::Opaque) {
+        if let Some(handle) =
+            ImageHandle::from_rgba(width, height, Bytes::from(rgba), AlphaType::Opaque)
+        {
             preview.frame.set(Some(handle));
         }
     });
@@ -192,14 +172,20 @@ pub extern "system" fn Java_dev_praline_wallet_MainActivity_nativeOnCameraFrame(
         if FOUND.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let (Ok(width), Ok(height), Ok(stride)) =
-            (usize::try_from(width), usize::try_from(height), usize::try_from(row_stride))
-        else {
+        let (Ok(width), Ok(height), Ok(stride)) = (
+            usize::try_from(width),
+            usize::try_from(height),
+            usize::try_from(row_stride),
+        ) else {
             return Ok(());
         };
         let address = env.get_direct_buffer_address(&buffer)?;
         let capacity = env.get_direct_buffer_capacity(&buffer)?;
-        if width == 0 || height == 0 || stride < width * 4 || capacity < stride * (height - 1) + width * 4 {
+        if width == 0
+            || height == 0
+            || stride < width * 4
+            || capacity < stride * (height - 1) + width * 4
+        {
             return Ok(());
         }
         // SAFETY: the buffer is the frame's plane, which CameraX keeps until the analyzer returns.

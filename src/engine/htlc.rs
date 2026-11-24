@@ -83,7 +83,9 @@ pub(crate) fn refundable_with(token: &Token, key: &SecretKey) -> bool {
     token.spending_conditions().is_ok_and(|conditions| {
         conditions.iter().any(|conditions| {
             matches!(conditions, SpendingConditions::HTLCConditions { .. })
-                && conditions.refund_keys().is_some_and(|keys| keys.contains(&key))
+                && conditions
+                    .refund_keys()
+                    .is_some_and(|keys| keys.contains(&key))
         })
     })
 }
@@ -112,7 +114,10 @@ impl CdkWallet {
         let compressed = self.claim_key.public_key().to_bytes();
         let target = XOnlyPubKey::from_bytes(compressed[1..].try_into().expect("33 bytes"))
             .expect("a public key is an x-only key");
-        InvoiceTarget::Cashu { network: self.network.clone(), target }
+        InvoiceTarget::Cashu {
+            network: self.network.clone(),
+            target,
+        }
     }
 
     async fn states(
@@ -131,7 +136,9 @@ impl CdkWallet {
             .await
             .map_err(failed)?;
         if response.states.len() != proofs.len() {
-            return Err(NetworkError::network("mint returned an incomplete state set"));
+            return Err(NetworkError::network(
+                "mint returned an incomplete state set",
+            ));
         }
         Ok(response.states)
     }
@@ -140,7 +147,11 @@ impl CdkWallet {
     /// that brought them back — to the Cassis payment `payment_hash`, even when they were made
     /// before the payment was known. A token refunded that way shows under its payment.
     async fn associate(&self, proofs: &[cdk::nuts::Proof], payment_hash: Bytes32) {
-        let Ok(ys) = proofs.iter().map(|proof| proof.y()).collect::<Result<HashSet<_>, _>>() else {
+        let Ok(ys) = proofs
+            .iter()
+            .map(|proof| proof.y())
+            .collect::<Result<HashSet<_>, _>>()
+        else {
             return;
         };
         let Ok(transactions) = self
@@ -156,7 +167,9 @@ impl CdkWallet {
             let inputs: HashSet<_> = tx.ys.iter().copied().collect();
             // The send lists exactly the proofs it locked; a refund receive lists them as inputs.
             let ours = !inputs.is_empty() && inputs.is_subset(&ys);
-            let stale = metadata.iter().any(|(key, value)| tx.metadata.get(key) != Some(value));
+            let stale = metadata
+                .iter()
+                .any(|(key, value)| tx.metadata.get(key) != Some(value));
             if ours && stale {
                 tx.metadata.extend(metadata.clone());
                 if let Err(error) = self.wallet.localstore.add_transaction(tx).await {
@@ -169,12 +182,20 @@ impl CdkWallet {
     /// Drop what the failed receives of `proofs` left behind, so a retry does not add to it.
     /// The settle loop retries one HTLC at a time, so none of them is still under way.
     async fn discard_attempts(&self, proofs: &[cdk::nuts::Proof]) {
-        let Ok(ys) = proofs.iter().map(|proof| proof.y()).collect::<Result<HashSet<_>, _>>() else {
+        let Ok(ys) = proofs
+            .iter()
+            .map(|proof| proof.y())
+            .collect::<Result<HashSet<_>, _>>()
+        else {
             return;
         };
-        let same_inputs = |_: &WalletSaga, tx: &Transaction| tx.ys.iter().copied().collect::<HashSet<_>>() == ys;
+        let same_inputs =
+            |_: &WalletSaga, tx: &Transaction| tx.ys.iter().copied().collect::<HashSet<_>>() == ys;
         if let Err(error) = discard_failed_receives(&self.wallet, same_inputs).await {
-            tracing::warn!("discarding failed receives at {}: {error}", self.wallet.mint_url);
+            tracing::warn!(
+                "discarding failed receives at {}: {error}",
+                self.wallet.mint_url
+            );
         }
     }
 }
@@ -195,7 +216,10 @@ pub(crate) async fn discard_failed_receives(
             continue;
         }
         // The receive's transaction lists its inputs.
-        let Some(tx) = store.get_transaction(TransactionId::from_saga_id(saga.id)).await? else {
+        let Some(tx) = store
+            .get_transaction(TransactionId::from_saga_id(saga.id))
+            .await?
+        else {
             continue;
         };
         if tx.status == TransactionStatus::Pending && !tx.ys.is_empty() && which(&saga, &tx) {
@@ -218,7 +242,13 @@ pub(crate) async fn discard_failed_receives(
             .mint_connector()
             .post_check_state(CheckStateRequest { ys: chunk.to_vec() })
             .await?;
-        unspent.extend(response.states.into_iter().filter(|s| s.state == State::Unspent).map(|s| s.y));
+        unspent.extend(
+            response
+                .states
+                .into_iter()
+                .filter(|s| s.state == State::Unspent)
+                .map(|s| s.y),
+        );
     }
 
     let mut discarded = 0;
@@ -271,10 +301,18 @@ impl OutgoingHtlcs for CdkWallet {
             metadata: cassis_metadata(htlc.payment_hash),
             ..Default::default()
         };
-        match self.wallet.receive_proofs(proofs.clone(), options, None, None).await {
+        match self
+            .wallet
+            .receive_proofs(proofs.clone(), options, None, None)
+            .await
+        {
             Ok(_) => Ok(()),
             // An earlier attempt whose answer was lost refunded them.
-            Err(error) => match self.states(&proofs).await.and_then(|s| outgoing_state(&proofs, s)) {
+            Err(error) => match self
+                .states(&proofs)
+                .await
+                .and_then(|s| outgoing_state(&proofs, s))
+            {
                 Ok(OutgoingState::Refunded) => Ok(()),
                 _ => {
                     self.discard_attempts(&proofs).await;
@@ -287,9 +325,17 @@ impl OutgoingHtlcs for CdkWallet {
 
 #[async_trait]
 impl HtlcFunder for CdkWallet {
-    async fn fund(&self, request: &HtlcRequest) -> Result<cassis_core::HtlcDescriptor, NetworkError> {
-        let InvoiceTarget::Cashu { target: receiver, .. } = &request.target else {
-            return Err(NetworkError::invalid("cashu HTLCs are locked to an x-only key"));
+    async fn fund(
+        &self,
+        request: &HtlcRequest,
+    ) -> Result<cassis_core::HtlcDescriptor, NetworkError> {
+        let InvoiceTarget::Cashu {
+            target: receiver, ..
+        } = &request.target
+        else {
+            return Err(NetworkError::invalid(
+                "cashu HTLCs are locked to an x-only key",
+            ));
         };
         let terms = HtlcTerms {
             payment_hash: request.payment_hash,
@@ -352,7 +398,9 @@ impl HtlcReceiver for CdkWallet {
 
     async fn verify_incoming(&self, htlc: &Htlc) -> Result<(), NetworkError> {
         if !htlc.descriptor.pays(&self.claim_target()) {
-            return Err(NetworkError::invalid("HTLC is not addressed to this wallet"));
+            return Err(NetworkError::invalid(
+                "HTLC is not addressed to this wallet",
+            ));
         }
         verify_htlc_proofs(self.wallet.mint_connector().as_ref(), htlc).await
     }
@@ -366,10 +414,18 @@ impl HtlcReceiver for CdkWallet {
             ..Default::default()
         };
         // The ecash goes straight into the wallet.
-        match self.wallet.receive_proofs(proofs.clone(), options, None, None).await {
+        match self
+            .wallet
+            .receive_proofs(proofs.clone(), options, None, None)
+            .await
+        {
             Ok(_) => Ok(()),
             // An earlier attempt whose answer was lost claimed them.
-            Err(error) => match self.states(&proofs).await.and_then(|s| outgoing_state(&proofs, s)) {
+            Err(error) => match self
+                .states(&proofs)
+                .await
+                .and_then(|s| outgoing_state(&proofs, s))
+            {
                 Ok(OutgoingState::Claimed(revealed)) if revealed == preimage => Ok(()),
                 _ => {
                     self.discard_attempts(&proofs).await;
@@ -397,8 +453,12 @@ mod tests {
 
                 let mut tagged = tag.to_vec();
                 tagged.extend_from_slice(&seed);
-                let raw = SecretKey::from_slice(sha256::Hash::hash(&tagged).as_byte_array()).unwrap();
-                assert_eq!(raw.public_key().to_bytes()[1..], key.public_key().to_bytes()[1..]);
+                let raw =
+                    SecretKey::from_slice(sha256::Hash::hash(&tagged).as_byte_array()).unwrap();
+                assert_eq!(
+                    raw.public_key().to_bytes()[1..],
+                    key.public_key().to_bytes()[1..]
+                );
             }
         }
     }
@@ -407,9 +467,18 @@ mod tests {
     fn derived_keys_are_stable_and_apart() {
         let seed = [3; 64];
         let refund = derive_key(&seed, REFUND_KEY_TAG);
-        assert_eq!(refund.to_secret_bytes(), derive_key(&seed, REFUND_KEY_TAG).to_secret_bytes());
-        assert_ne!(refund.to_secret_bytes(), derive_key(&seed, CLAIM_KEY_TAG).to_secret_bytes());
-        assert_ne!(refund.to_secret_bytes(), derive_key(&[4; 64], REFUND_KEY_TAG).to_secret_bytes());
+        assert_eq!(
+            refund.to_secret_bytes(),
+            derive_key(&seed, REFUND_KEY_TAG).to_secret_bytes()
+        );
+        assert_ne!(
+            refund.to_secret_bytes(),
+            derive_key(&seed, CLAIM_KEY_TAG).to_secret_bytes()
+        );
+        assert_ne!(
+            refund.to_secret_bytes(),
+            derive_key(&[4; 64], REFUND_KEY_TAG).to_secret_bytes()
+        );
     }
 
     #[test]
@@ -420,7 +489,10 @@ mod tests {
 
         assert_eq!(token_payment_hash(&token), Some(hash.to_string()));
         assert!(refundable_with(&token, &refund));
-        assert!(!refundable_with(&token, &derive_key(&[8; 64], REFUND_KEY_TAG)));
+        assert!(!refundable_with(
+            &token,
+            &derive_key(&[8; 64], REFUND_KEY_TAG)
+        ));
     }
 
     #[test]

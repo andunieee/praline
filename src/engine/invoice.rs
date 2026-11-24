@@ -10,7 +10,11 @@
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
-use cassis_core::{Bytes32, protocol::{Commit, Metadata, PreparePayee}, sats_for_msat};
+use cassis_core::{
+    Bytes32,
+    protocol::{Commit, Metadata, PreparePayee},
+    sats_for_msat,
+};
 use cassis_wallet::node::{PreimageReleaser, Released};
 use cdk::secp256k1::hashes::{Hash, HashEngine, hmac, sha256};
 use serde::{Deserialize, Serialize};
@@ -131,7 +135,12 @@ pub(crate) struct Releaser {
 #[async_trait]
 impl PreimageReleaser for Releaser {
     async fn accept(&self, prepare: &PreparePayee) -> bool {
-        open(&self.secret, &prepare.payment_hash, prepare.metadata.as_ref()).is_some()
+        open(
+            &self.secret,
+            &prepare.payment_hash,
+            prepare.metadata.as_ref(),
+        )
+        .is_some()
     }
 
     async fn release(&self, commit: &Commit) -> Option<Released> {
@@ -151,7 +160,14 @@ impl Releaser {
             return;
         };
         let hash = CassisTxHash(commit.payment_hash.to_string());
-        if inner.db.cassis_txes().get(hash.clone()).ok().flatten().is_some() {
+        if inner
+            .db
+            .cassis_txes()
+            .get(hash.clone())
+            .ok()
+            .flatten()
+            .is_some()
+        {
             return;
         }
         let Some(mint_url) = inner

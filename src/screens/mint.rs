@@ -1,13 +1,10 @@
-use freya::{
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
     engine::MintSummary,
-    screens::{HeldProofs, LockedProofs},
     fmt,
+    screens::{HeldProofs, LockedProofs},
     state::SelectedMint,
     ui::*,
 };
@@ -23,7 +20,10 @@ pub struct MintScreen;
 impl Component for MintScreen {
     fn render(&self) -> impl IntoElement {
         let Some(url) = use_selected_mint() else {
-            return rect().expanded().child(page_header("Mint", true)).into_element();
+            return rect()
+                .expanded()
+                .child(page_header("Mint", true))
+                .into_element();
         };
         let engine = use_engine();
         let refresh = use_refresh();
@@ -47,43 +47,41 @@ impl Component for MintScreen {
         });
 
         let body: Element = match &*data.state().read() {
-            FutureState::Fulfilled(Ok((summary, txs, proofs))) => {
-                rect()
-                    .width(Size::fill())
-                    .spacing(18.)
-                    .child(Header {
-                        mint: summary.clone(),
-                    })
-                    .maybe_child((!proofs.locked.is_empty()).then(|| LockedProofs {
-                        proofs: proofs.locked.clone(),
-                        link: true,
-                    }))
-                    .child(HeldProofs {
-                        proofs: proofs.held.clone(),
-                    })
-                    .child(
-                        rect()
-                            .width(Size::fill())
-                            .spacing(8.)
-                            .child(heading("Transactions"))
-                            .child(if txs.is_empty() {
-                                empty_state("Nothing here yet.").into_element()
-                            } else {
-                                rect()
-                                    .width(Size::fill())
-                                    .padding((4., 14.))
-                                    .corner_radius(16.)
-                                    .background(palette().surface_secondary)
-                                    .child(tx_list(txs, false))
-                                    .into_element()
-                            }),
-                    )
-                    .child(RemoveMint {
-                        url: url.clone(),
-                        empty: summary.balance_sat == 0,
-                    })
-                    .into_element()
-            }
+            FutureState::Fulfilled(Ok((summary, txs, proofs))) => rect()
+                .width(Size::fill())
+                .spacing(18.)
+                .child(Header {
+                    mint: summary.clone(),
+                })
+                .maybe_child((!proofs.locked.is_empty()).then(|| LockedProofs {
+                    proofs: proofs.locked.clone(),
+                    link: true,
+                }))
+                .child(HeldProofs {
+                    proofs: proofs.held.clone(),
+                })
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .spacing(8.)
+                        .child(heading("Transactions"))
+                        .child(if txs.is_empty() {
+                            empty_state("Nothing here yet.").into_element()
+                        } else {
+                            rect()
+                                .width(Size::fill())
+                                .padding((4., 14.))
+                                .corner_radius(16.)
+                                .background(palette().surface_secondary)
+                                .child(tx_list(txs, false))
+                                .into_element()
+                        }),
+                )
+                .child(RemoveMint {
+                    url: url.clone(),
+                    empty: summary.balance_sat == 0,
+                })
+                .into_element(),
             FutureState::Fulfilled(Err(error)) => notice(error.clone(), NEGATIVE).into_element(),
             _ => loading().into_element(),
         };
@@ -97,7 +95,12 @@ impl Component for MintScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header(title, true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }
@@ -121,7 +124,12 @@ impl Component for Header {
                 .on_press(move |_| {
                     let _ = RouterContext::get().push(route.clone());
                 })
-                .child(label().font_size(14.).font_weight(FontWeight::BOLD).text(name))
+                .child(
+                    label()
+                        .font_size(14.)
+                        .font_weight(FontWeight::BOLD)
+                        .text(name),
+                )
         };
         rect()
             .width(Size::fill())
@@ -158,26 +166,30 @@ impl Component for Header {
                         Some(action("Send token", Route::SendToken)),
                         Some(action("Redeem token", Route::ReceiveToken)),
                     ]))
-                    .maybe_child((self.mint.lightning_deposit || self.mint.lightning_withdraw).then(|| {
-                        row([
-                            self.mint
-                                .lightning_deposit
-                                .then(|| action("Lightning deposit", Route::Deposit)),
-                            self.mint
-                                .lightning_withdraw
-                                .then(|| action("Lightning withdraw", Route::Withdraw)),
-                        ])
-                    }))
-                    .maybe_child((self.mint.onchain_deposit || self.mint.onchain_withdraw).then(|| {
-                        row([
-                            self.mint
-                                .onchain_deposit
-                                .then(|| action("Onchain deposit", Route::OnchainDeposit)),
-                            self.mint
-                                .onchain_withdraw
-                                .then(|| action("Onchain withdraw", Route::OnchainWithdraw)),
-                        ])
-                    }))
+                    .maybe_child(
+                        (self.mint.lightning_deposit || self.mint.lightning_withdraw).then(|| {
+                            row([
+                                self.mint
+                                    .lightning_deposit
+                                    .then(|| action("Lightning deposit", Route::Deposit)),
+                                self.mint
+                                    .lightning_withdraw
+                                    .then(|| action("Lightning withdraw", Route::Withdraw)),
+                            ])
+                        }),
+                    )
+                    .maybe_child(
+                        (self.mint.onchain_deposit || self.mint.onchain_withdraw).then(|| {
+                            row([
+                                self.mint
+                                    .onchain_deposit
+                                    .then(|| action("Onchain deposit", Route::OnchainDeposit)),
+                                self.mint
+                                    .onchain_withdraw
+                                    .then(|| action("Onchain withdraw", Route::OnchainWithdraw)),
+                            ])
+                        }),
+                    ),
             )
     }
 }

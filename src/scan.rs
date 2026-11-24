@@ -1,11 +1,7 @@
 //! The QR scanner as the screens show it: a viewfinder that shows the camera while it is live.
 //! Scanning works on Android only (see [`crate::scanner`]); elsewhere the viewfinder is only drawn.
 
-use freya::{
-    animation::*,
-    icons::lucide,
-    prelude::*,
-};
+use freya::{animation::*, icons::lucide, prelude::*};
 
 use crate::ui::*;
 
@@ -61,7 +57,11 @@ impl Component for Viewfinder {
             .child(corner(false, false))
             .child(
                 rect()
-                    .position(Position::new_absolute().top(24. + progress * inner).left(24.))
+                    .position(
+                        Position::new_absolute()
+                            .top(24. + progress * inner)
+                            .left(24.),
+                    )
                     .width(Size::px(inner))
                     .height(Size::px(2.))
                     .background(ACCENT)
@@ -76,7 +76,11 @@ fn idle() -> Rect {
         .center()
         .spacing(8.)
         .cross_align(Alignment::center())
-        .child(icon(lucide::qr_code(), 64., Color::from_af32rgb(0.15, 255, 255, 255)))
+        .child(icon(
+            lucide::qr_code(),
+            64.,
+            Color::from_af32rgb(0.15, 255, 255, 255),
+        ))
 }
 
 #[cfg(target_os = "android")]
@@ -97,10 +101,7 @@ struct CameraFeed;
 #[cfg(target_os = "android")]
 impl Component for CameraFeed {
     fn render(&self) -> impl IntoElement {
-        use crate::scanner::{
-            self,
-            Preview,
-        };
+        use crate::scanner::{self, Preview};
 
         let preview = use_hook(|| Preview {
             frame: State::create(None),

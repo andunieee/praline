@@ -1,12 +1,12 @@
 use std::{str::FromStr, sync::Arc};
 
 use cdk::{
-    amount::SplitTarget,
-    mint_url::MintUrl,
-    cdk_database::WalletDatabase,
-    nuts::{nut00::KnownMethod, CurrencyUnit, MintQuoteState, PaymentMethod, Token},
-    wallet::{MeltOutcome, MeltQuote, MintQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
     Amount,
+    amount::SplitTarget,
+    cdk_database::WalletDatabase,
+    mint_url::MintUrl,
+    nuts::{CurrencyUnit, MintQuoteState, PaymentMethod, Token, nut00::KnownMethod},
+    wallet::{MeltOutcome, MeltQuote, MintQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
 };
 
 use super::{
@@ -118,14 +118,20 @@ impl Engine {
     pub async fn mints(&self) -> Result<Vec<MintSummary>, String> {
         let engine = self.clone();
         self.run(async move {
-            let mut urls: Vec<String> = cdk::cdk_database::WalletDatabase::get_mints(&engine.0.store)
-                .await
-                .map_err(|e| e.to_string())?
-                .into_keys()
-                .map(|url| url.to_string())
-                .collect();
+            let mut urls: Vec<String> =
+                cdk::cdk_database::WalletDatabase::get_mints(&engine.0.store)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .into_keys()
+                    .map(|url| url.to_string())
+                    .collect();
             let order = engine.mint_order();
-            urls.sort_by_key(|url| (order.iter().position(|o| o == url).unwrap_or(usize::MAX), url.clone()));
+            urls.sort_by_key(|url| {
+                (
+                    order.iter().position(|o| o == url).unwrap_or(usize::MAX),
+                    url.clone(),
+                )
+            });
             let mut mints = Vec::with_capacity(urls.len());
             for url in urls {
                 mints.push(engine.mint_summary(&url).await?);
@@ -147,17 +153,24 @@ impl Engine {
             info.as_ref().is_some_and(|info| {
                 let unit = CurrencyUnit::Sat;
                 if deposit {
-                    !info.nuts.nut04.disabled && info.nuts.nut04.get_settings(&unit, method).is_some()
+                    !info.nuts.nut04.disabled
+                        && info.nuts.nut04.get_settings(&unit, method).is_some()
                 } else {
-                    !info.nuts.nut05.disabled && info.nuts.nut05.get_settings(&unit, method).is_some()
+                    !info.nuts.nut05.disabled
+                        && info.nuts.nut05.get_settings(&unit, method).is_some()
                 }
             })
         };
         let onchain = PaymentMethod::Known(KnownMethod::Onchain);
-        let (onchain_deposit, onchain_withdraw) = (supports(&onchain, true), supports(&onchain, false));
-        let (lightning_deposit, lightning_withdraw) =
-            (supports(&PaymentMethod::BOLT11, true), supports(&PaymentMethod::BOLT11, false));
-        let name = info.and_then(|info| info.name).filter(|name| !name.is_empty());
+        let (onchain_deposit, onchain_withdraw) =
+            (supports(&onchain, true), supports(&onchain, false));
+        let (lightning_deposit, lightning_withdraw) = (
+            supports(&PaymentMethod::BOLT11, true),
+            supports(&PaymentMethod::BOLT11, false),
+        );
+        let name = info
+            .and_then(|info| info.name)
+            .filter(|name| !name.is_empty());
         Ok(MintSummary {
             url: url.to_owned(),
             host: host_of(url),
@@ -220,7 +233,11 @@ impl Engine {
         )
         .await
         .map_err(|e| e.to_string())?;
-        self.0.wallets.lock().unwrap_or_else(|e| e.into_inner()).remove(url);
+        self.0
+            .wallets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(url);
         Ok(())
     }
 
@@ -231,7 +248,12 @@ impl Engine {
         self.run(async move {
             let quote = engine
                 .wallet(&url)?
-                .mint_quote(PaymentMethod::BOLT11, Some(Amount::from(amount_sat)), None, None)
+                .mint_quote(
+                    PaymentMethod::BOLT11,
+                    Some(Amount::from(amount_sat)),
+                    None,
+                    None,
+                )
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(Deposit {
@@ -259,7 +281,12 @@ impl Engine {
 
     /// [`Engine::check_deposit`], one at a time for each quote so that it is minted once.
     async fn settle_deposit(&self, url: &str, quote_id: &str) -> Result<DepositState, String> {
-        let lock = self.0.deposit_locks().entry(quote_id.to_owned()).or_default().clone();
+        let lock = self
+            .0
+            .deposit_locks()
+            .entry(quote_id.to_owned())
+            .or_default()
+            .clone();
         let _held = lock.lock().await;
         let wallet = self.wallet(url)?;
         let quote = wallet
@@ -272,7 +299,9 @@ impl Engine {
                 .await
                 .map_err(|e| e.to_string())?;
             self.changed();
-            return Ok(DepositState::Received(proofs.iter().map(|p| u64::from(p.amount)).sum()));
+            return Ok(DepositState::Received(
+                proofs.iter().map(|p| u64::from(p.amount)).sum(),
+            ));
         }
         let issued = match quote.state {
             MintQuoteState::Issued => quote.amount.unwrap_or(quote.amount_issued),
@@ -326,7 +355,11 @@ impl Engine {
         .await
     }
 
-    async fn waiting_quotes(&self, url: &str, method: PaymentMethod) -> Result<Vec<MintQuote>, String> {
+    async fn waiting_quotes(
+        &self,
+        url: &str,
+        method: PaymentMethod,
+    ) -> Result<Vec<MintQuote>, String> {
         let mint_url = MintUrl::from_str(url).map_err(|e| e.to_string())?;
         let mut quotes: Vec<MintQuote> = WalletDatabase::get_mint_quotes(&self.0.store)
             .await
@@ -385,7 +418,9 @@ impl Engine {
     /// With `prune`, at startup, every deposit there is gets asked about, so those paid while the
     /// app was closed are taken, and the quotes that can make no more ecash are forgotten.
     pub(crate) async fn sweep_deposits(&self, prune: bool) {
-        let quotes = WalletDatabase::get_mint_quotes(&self.0.store).await.unwrap_or_default();
+        let quotes = WalletDatabase::get_mint_quotes(&self.0.store)
+            .await
+            .unwrap_or_default();
         for quote in quotes.into_iter().filter(|q| prune || waiting(q)) {
             let url = quote.mint_url.to_string();
             let url = url.trim_end_matches('/');
@@ -477,7 +512,11 @@ impl Engine {
                 .prepare_melt(&quote_id, Default::default())
                 .await
                 .map_err(|e| e.to_string())?;
-            match prepared.confirm_prefer_async().await.map_err(|e| e.to_string())? {
+            match prepared
+                .confirm_prefer_async()
+                .await
+                .map_err(|e| e.to_string())?
+            {
                 MeltOutcome::Paid(finalized) => Ok(Some(u64::from(finalized.fee_paid()))),
                 MeltOutcome::Pending(_) => Ok(None),
             }

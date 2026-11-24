@@ -96,7 +96,14 @@ pub fn short(text: &str) -> String {
         return text.to_owned();
     }
     let head: String = text.chars().take(10).collect();
-    let tail: String = text.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = text
+        .chars()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("{head}…{tail}")
 }
 

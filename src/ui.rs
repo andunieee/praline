@@ -1,28 +1,11 @@
-use freya::{
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
-use qrcode::{
-    QrCode,
-    render::svg,
-};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use qrcode::{QrCode, render::svg};
 
 use crate::{
-    engine::{
-        DepositState,
-        Engine,
-        TxKind,
-        TxStatus,
-        TxView,
-    },
-    fmt,
     app::Route,
-    state::{
-        Refresh,
-        SelectedTx,
-    },
+    engine::{DepositState, Engine, TxKind, TxStatus, TxView},
+    fmt,
+    state::{Refresh, SelectedTx},
 };
 
 pub const ACCENT: Color = Color::from_rgb(201, 138, 84);
@@ -52,7 +35,11 @@ pub fn bump(mut refresh: State<u64>) {
 /// Ask about a deposit every 10 seconds until it is received or can no longer be. Spawned by
 /// the screen showing it, so it stops when the screen is left; the wallet still asks about it
 /// every minute after.
-pub async fn wait_for_deposit(engine: &Engine, url: &str, quote_id: &str) -> Result<DepositState, String> {
+pub async fn wait_for_deposit(
+    engine: &Engine,
+    url: &str,
+    quote_id: &str,
+) -> Result<DepositState, String> {
     loop {
         match engine.check_deposit(url, quote_id).await? {
             DepositState::Waiting => {
@@ -246,10 +233,23 @@ pub fn qr_svg(data: &str) -> Option<Bytes> {
     // Bech32 reads the same in capitals, which QR codes hold more compactly; anything else, like
     // a cashu token or a Cassis invoice, is case-sensitive.
     let lower = data.to_ascii_lowercase();
-    let bech32 = ["lightning:", "lnbc", "lntb", "lnbcrt", "bitcoin:", "bc1", "tb1", "bcrt1"]
-        .iter()
-        .any(|p| lower.starts_with(p));
-    let data = if bech32 { data.to_uppercase() } else { data.to_owned() };
+    let bech32 = [
+        "lightning:",
+        "lnbc",
+        "lntb",
+        "lnbcrt",
+        "bitcoin:",
+        "bc1",
+        "tb1",
+        "bcrt1",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p));
+    let data = if bech32 {
+        data.to_uppercase()
+    } else {
+        data.to_owned()
+    };
     let code = QrCode::new(data.as_bytes()).ok()?;
     let image = code
         .render::<svg::Color>()
@@ -336,10 +336,7 @@ pub fn button() -> Button {
 
 /// A wide button.
 pub fn wide_button(text: impl Into<String>) -> Button {
-    button()
-        .expanded()
-        .width(Size::fill())
-        .child(text.into())
+    button().expanded().width(Size::fill()).child(text.into())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -581,17 +578,19 @@ pub fn tx_status_pill(status: TxStatus) -> Option<Rect> {
 
 /// Rows for a list of transactions, with dividers between them.
 pub fn tx_list(txs: &[TxView], show_mint: bool) -> Rect {
-    rect().width(Size::fill()).children(txs.iter().enumerate().map(|(i, tx)| {
-        rect()
-            .key(tx.id.clone())
-            .width(Size::fill())
-            .maybe(i > 0, |el| el.child(divider()))
-            .child(TxRow {
-                tx: tx.clone(),
-                show_mint,
-            })
-            .into_element()
-    }))
+    rect()
+        .width(Size::fill())
+        .children(txs.iter().enumerate().map(|(i, tx)| {
+            rect()
+                .key(tx.id.clone())
+                .width(Size::fill())
+                .maybe(i > 0, |el| el.child(divider()))
+                .child(TxRow {
+                    tx: tx.clone(),
+                    show_mint,
+                })
+                .into_element()
+        }))
 }
 
 /// A dimmed overlay over the window with `content` centered on it: the wallet's own screens that

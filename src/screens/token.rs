@@ -1,16 +1,9 @@
-use freya::{
-    clipboard::Clipboard,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{clipboard::Clipboard, prelude::*, router::RouterContext};
 
 use crate::{
     fmt,
+    scan::{VIEWFINDER, Viewfinder},
     screens::use_selected_mint,
-    scan::{
-        VIEWFINDER,
-        Viewfinder,
-    },
     ui::*,
 };
 
@@ -66,10 +59,14 @@ impl Component for SendTokenScreen {
                     variable: false,
                 })
                 .child(
-                    wide_button(if busy() { "Making the token…" } else { "Create token" })
-                        .filled()
-                        .enabled(amount() > 0 && !busy())
-                        .on_press(make),
+                    wide_button(if busy() {
+                        "Making the token…"
+                    } else {
+                        "Create token"
+                    })
+                    .filled()
+                    .enabled(amount() > 0 && !busy())
+                    .on_press(make),
                 )
                 .into_element(),
             Sent::Token(token, sats) => rect()
@@ -103,7 +100,12 @@ impl Component for SendTokenScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Send token", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }
@@ -180,13 +182,11 @@ impl Component for ReceiveTokenScreen {
                             .width(Size::fill())
                             .placeholder("cashuA… / cashuB…"),
                     )
-                    .child(
-                        wide_button("Paste").outline().on_press(move |_| {
-                            if let Ok(text) = Clipboard::get() {
-                                token.set(text.trim().to_owned());
-                            }
-                        }),
-                    )
+                    .child(wide_button("Paste").outline().on_press(move |_| {
+                        if let Ok(text) = Clipboard::get() {
+                            token.set(text.trim().to_owned());
+                        }
+                    }))
                     .maybe_child(outcome)
                     .child(
                         wide_button(if busy() { "Redeeming…" } else { "Redeem" })

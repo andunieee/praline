@@ -1,8 +1,4 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     engine::{DepositState, Engine, OnchainDeposit},
@@ -20,7 +16,13 @@ enum Stage {
 }
 
 /// Show `deposit` and wait for bitcoin to arrive at it, for as long as the screen is open.
-fn watch(engine: Engine, url: String, deposit: OnchainDeposit, mut stage: State<Stage>, refresh: State<u64>) {
+fn watch(
+    engine: Engine,
+    url: String,
+    deposit: OnchainDeposit,
+    mut stage: State<Stage>,
+    refresh: State<u64>,
+) {
     let quote = deposit.quote_id.clone();
     stage.set(Stage::Waiting(deposit));
     spawn(async move {
@@ -84,25 +86,33 @@ impl Component for OnchainDepositScreen {
         let pending_list = match &*pending.state().read() {
             FutureState::Fulfilled(Ok(deposits)) if !deposits.is_empty() => Some(section(
                 "Pending",
-                rect().width(Size::fill()).children(deposits.iter().enumerate().map(|(i, d)| {
-                    let (engine, url, deposit) = (engine.clone(), url.clone(), d.clone());
-                    let expires = match d.expiry {
-                        0 => "does not expire".to_owned(),
-                        expiry => format!("expires {}", fmt::relative(expiry)),
-                    };
-                    rect()
-                        .key(d.quote_id.clone())
-                        .width(Size::fill())
-                        .maybe(i > 0, |el| el.child(divider()))
-                        .child(
-                            kv_row(fmt::short(&d.address), expires)
-                                .cursor(CursorIcon::Pointer)
-                                .on_press(move |_| {
-                                    watch(engine.clone(), url.clone(), deposit.clone(), stage, refresh)
-                                }),
-                        )
-                        .into_element()
-                })),
+                rect()
+                    .width(Size::fill())
+                    .children(deposits.iter().enumerate().map(|(i, d)| {
+                        let (engine, url, deposit) = (engine.clone(), url.clone(), d.clone());
+                        let expires = match d.expiry {
+                            0 => "does not expire".to_owned(),
+                            expiry => format!("expires {}", fmt::relative(expiry)),
+                        };
+                        rect()
+                            .key(d.quote_id.clone())
+                            .width(Size::fill())
+                            .maybe(i > 0, |el| el.child(divider()))
+                            .child(
+                                kv_row(fmt::short(&d.address), expires)
+                                    .cursor(CursorIcon::Pointer)
+                                    .on_press(move |_| {
+                                        watch(
+                                            engine.clone(),
+                                            url.clone(),
+                                            deposit.clone(),
+                                            stage,
+                                            refresh,
+                                        )
+                                    }),
+                            )
+                            .into_element()
+                    })),
             )),
             _ => None,
         };
@@ -112,10 +122,14 @@ impl Component for OnchainDepositScreen {
                 .width(Size::fill())
                 .spacing(16.)
                 .child(
-                    wide_button(if busy() { "Asking the mint…" } else { "Get an address" })
-                        .filled()
-                        .enabled(!busy())
-                        .on_press(create),
+                    wide_button(if busy() {
+                        "Asking the mint…"
+                    } else {
+                        "Get an address"
+                    })
+                    .filled()
+                    .enabled(!busy())
+                    .on_press(create),
                 )
                 .maybe_child(pending_list)
                 .into_element(),
@@ -147,14 +161,10 @@ impl Component for OnchainDepositScreen {
                 .width(Size::fill())
                 .spacing(12.)
                 .child(notice(error, NEGATIVE))
-                .child(
-                    wide_button("Try again")
-                        .outline()
-                        .on_press(move |_| {
-                            let mut stage = stage;
-                            stage.set(Stage::Start);
-                        }),
-                )
+                .child(wide_button("Try again").outline().on_press(move |_| {
+                    let mut stage = stage;
+                    stage.set(Stage::Start);
+                }))
                 .into_element(),
         };
 
@@ -162,7 +172,12 @@ impl Component for OnchainDepositScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Onchain deposit", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }

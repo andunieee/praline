@@ -90,7 +90,13 @@ impl Engine {
         self.0
             .portal
             .get_or_try_init(|| async {
-                let secret = self.0.home.lock().unwrap_or_else(|e| e.into_inner()).keys.order_endpoint_secret();
+                let secret = self
+                    .0
+                    .home
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .keys
+                    .order_endpoint_secret();
                 let endpoint = Endpoint::builder(presets::N0)
                     .secret_key(SecretKey::from(secret))
                     .alpns(vec![ALPN.to_vec()])
@@ -99,7 +105,9 @@ impl Engine {
                     .map_err(|e| format!("bind the portal's endpoint: {e}"))?;
                 // Long enough to learn the relay the links name.
                 let _ = tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await;
-                self.0.runtime.spawn(self.clone().serve_portal(endpoint.clone()));
+                self.0
+                    .runtime
+                    .spawn(self.clone().serve_portal(endpoint.clone()));
                 Ok(endpoint)
             })
             .await
@@ -159,7 +167,11 @@ impl Engine {
             if let Some(relay) = endpoint.addr().relay_urls().next() {
                 uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
             }
-            uri.push_str(&format!("#name={}&mint={}", encode(NAME), encode(&host_of(&mint_url))));
+            uri.push_str(&format!(
+                "#name={}&mint={}",
+                encode(NAME),
+                encode(&host_of(&mint_url))
+            ));
             if let Some(sats) = amount_sat {
                 uri.push_str(&format!("&amount={sats}"));
             }
@@ -174,7 +186,11 @@ impl Engine {
 
     /// The invoices the portal issued for the link `request`, oldest first.
     pub fn link_invoices(&self, request: &str) -> Vec<LinkInvoice> {
-        self.0.link_invoices().get(request).cloned().unwrap_or_default()
+        self.0
+            .link_invoices()
+            .get(request)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Read what a link asks for. The mint must be one of ours, on Cassis.
@@ -208,13 +224,23 @@ impl Engine {
     /// Issue the invoice for a link, and file it under the link's request.
     async fn link_invoice(&self, ask: &Ask, amount_sat: u64) -> Result<Invoice, String> {
         let invoice = self
-            .issue_invoice(&ask.mint_url, amount_sat, ask.description.clone(), None, None)
+            .issue_invoice(
+                &ask.mint_url,
+                amount_sat,
+                ask.description.clone(),
+                None,
+                None,
+            )
             .await?;
         if let Some(request) = &ask.request {
-            self.0.link_invoices().entry(request.clone()).or_default().push(LinkInvoice {
-                payment_hash: invoice.body.payment_hash.to_string(),
-                amount_sat: sats_for_msat(invoice.body.amount_msat),
-            });
+            self.0
+                .link_invoices()
+                .entry(request.clone())
+                .or_default()
+                .push(LinkInvoice {
+                    payment_hash: invoice.body.payment_hash.to_string(),
+                    amount_sat: sats_for_msat(invoice.body.amount_msat),
+                });
         }
         Ok(invoice)
     }
@@ -249,7 +275,10 @@ impl Drop for PortalFlow {
 
 impl PortalFlow {
     async fn send(&mut self, lines: String) -> Result<(), String> {
-        self.send.write_all(lines.as_bytes()).await.map_err(|e| format!("send: {e}"))
+        self.send
+            .write_all(lines.as_bytes())
+            .await
+            .map_err(|e| format!("send: {e}"))
     }
 
     async fn redraw(&mut self, new: vtree::Node) -> Result<(), String> {
@@ -257,7 +286,8 @@ impl PortalFlow {
             Some(old) => vtree::diff(old, &new),
             None => vtree::render(&new),
         };
-        self.send(messages.iter().map(ServerMessage::to_line).collect()).await?;
+        self.send(messages.iter().map(ServerMessage::to_line).collect())
+            .await?;
         self.page = Some(new);
         Ok(())
     }
@@ -269,13 +299,14 @@ impl PortalFlow {
 
     async fn run(&mut self, recv: RecvStream) -> Result<(), String> {
         let mut lines = BufReader::new(recv).lines();
-        let params: HashMap<String, String> = match lines.next_line().await.map_err(|e| e.to_string())? {
-            Some(line) => match RendererMessage::parse(&line) {
-                Ok(RendererMessage::Hello { params }) => params.into_iter().collect(),
-                _ => return Err("the flow does not start with a hello".into()),
-            },
-            None => return Ok(()),
-        };
+        let params: HashMap<String, String> =
+            match lines.next_line().await.map_err(|e| e.to_string())? {
+                Some(line) => match RendererMessage::parse(&line) {
+                    Ok(RendererMessage::Hello { params }) => params.into_iter().collect(),
+                    _ => return Err("the flow does not start with a hello".into()),
+                },
+                None => return Ok(()),
+            };
         let ask = self.engine.ask(&params);
         let mut metadata = Metadata::new().name(NAME);
         if let Some(description) = ask.as_ref().ok().and_then(|a| a.description.as_deref()) {
@@ -295,7 +326,8 @@ impl PortalFlow {
             // Simple: the invoice straight away, and no page.
             Some(sats) => {
                 let invoice = self.engine.link_invoice(&ask, sats).await?;
-                self.send_invoice(&invoice, ask.description.as_deref()).await?;
+                self.send_invoice(&invoice, ask.description.as_deref())
+                    .await?;
                 self.drain(&mut lines).await
             }
             // Custom amount: ask how much, then send the invoice for it.
@@ -347,13 +379,19 @@ impl PortalFlow {
             return Ok(());
         }
         let Some(sats) = amount_of(action.signal("pay.amount")) else {
-            return self.redraw(page(ask, &Status::Error("Type how many sats to pay.".into()))).await;
+            return self
+                .redraw(page(
+                    ask,
+                    &Status::Error("Type how many sats to pay.".into()),
+                ))
+                .await;
         };
         let invoice = match self.engine.link_invoice(ask, sats).await {
             Ok(invoice) => invoice,
             Err(error) => return self.redraw(page(ask, &Status::Error(error))).await,
         };
-        self.send_invoice(&invoice, ask.description.as_deref()).await?;
+        self.send_invoice(&invoice, ask.description.as_deref())
+            .await?;
         self.redraw(page(ask, &Status::Sent(sats))).await?;
 
         // Only the last invoice sent is watched: the page speaks of that one.
@@ -361,7 +399,10 @@ impl PortalFlow {
             watcher.abort();
         }
         let (engine, paid) = (self.engine.clone(), paid.clone());
-        let (hash, expires_at) = (invoice.body.payment_hash.to_string(), invoice.body.expires_at);
+        let (hash, expires_at) = (
+            invoice.body.payment_hash.to_string(),
+            invoice.body.expires_at,
+        );
         self.watcher = Some(tokio::spawn(async move {
             while super::store::unix_now() < expires_at {
                 if engine.payment_status(&hash) == Some(CassisStatus::Done) {
@@ -393,7 +434,11 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
     };
     column("page")
         .child(text("title").variant("h1").text(format!("Pay {NAME}")))
-        .children(ask.description.as_deref().map(|d| text("description").text(d)))
+        .children(
+            ask.description
+                .as_deref()
+                .map(|d| text("description").text(d)),
+        )
         .child(
             input("amount")
                 .variant("number")
@@ -426,13 +471,19 @@ mod tests {
 
     #[test]
     fn encodes_parameters() {
-        assert_eq!(encode("Two coffees & a cake"), "Two%20coffees%20%26%20a%20cake");
+        assert_eq!(
+            encode("Two coffees & a cake"),
+            "Two%20coffees%20%26%20a%20cake"
+        );
         let uri = freya_cop::CopUri::parse(&format!(
             "cop://{}#name=Praline&description={}",
             "ab".repeat(32),
             encode("café=1&2")
         ))
         .unwrap();
-        assert_eq!(uri.params.get("description").map(String::as_str), Some("café=1&2"));
+        assert_eq!(
+            uri.params.get("description").map(String::as_str),
+            Some("café=1&2")
+        );
     }
 }

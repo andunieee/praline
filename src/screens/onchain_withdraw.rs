@@ -1,9 +1,4 @@
-use freya::{
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     engine::OnchainOption,
@@ -62,7 +57,11 @@ impl Component for OnchainWithdrawScreen {
         let quote = {
             let (engine, url) = (engine.clone(), url.clone());
             move |_| {
-                let text = address.read().trim().trim_start_matches("bitcoin:").to_owned();
+                let text = address
+                    .read()
+                    .trim()
+                    .trim_start_matches("bitcoin:")
+                    .to_owned();
                 if text.is_empty() || amount() == 0 || busy() {
                     return;
                 }
@@ -114,10 +113,14 @@ impl Component for OnchainWithdrawScreen {
                     variable: false,
                 })
                 .child(
-                    wide_button(if busy() { "Asking the mint…" } else { "Continue" })
-                        .filled()
-                        .enabled(!address.read().trim().is_empty() && amount() > 0 && !busy())
-                        .on_press(quote),
+                    wide_button(if busy() {
+                        "Asking the mint…"
+                    } else {
+                        "Continue"
+                    })
+                    .filled()
+                    .enabled(!address.read().trim().is_empty() && amount() > 0 && !busy())
+                    .on_press(quote),
                 )
                 .into_element(),
             Stage::Options(options) => {
@@ -171,7 +174,10 @@ impl Component for OnchainWithdrawScreen {
                             .background(colors.surface_secondary)
                             .child(kv_row("Pays", fmt::sats(option.amount_sat)))
                             .child(divider())
-                            .child(kv_row("Network fee, at most", fmt::sats(option.fee_reserve_sat)))
+                            .child(kv_row(
+                                "Network fee, at most",
+                                fmt::sats(option.fee_reserve_sat),
+                            ))
                             .child(divider())
                             .child(kv_row(
                                 "Total, at most",
@@ -219,14 +225,10 @@ impl Component for OnchainWithdrawScreen {
                         .font_weight(FontWeight::BOLD)
                         .text(if fee.is_some() { "Sent" } else { "Sending" }),
                 )
-                .child(
-                    label()
-                        .color(colors.text_secondary)
-                        .text(match fee {
-                            Some(fee) => format!("Network fee: {}", fmt::sats(fee)),
-                            None => "The mint is broadcasting the transaction.".to_owned(),
-                        }),
-                )
+                .child(label().color(colors.text_secondary).text(match fee {
+                    Some(fee) => format!("Network fee: {}", fmt::sats(fee)),
+                    None => "The mint is broadcasting the transaction.".to_owned(),
+                }))
                 .child(wide_button("Done").filled().on_press(|_| {
                     RouterContext::get().go_back();
                 }))
@@ -247,7 +249,12 @@ impl Component for OnchainWithdrawScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Onchain withdraw", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }
@@ -280,7 +287,11 @@ fn btc_to_sats(btc: &str) -> Option<u64> {
     if fraction.len() > 8 || !fraction.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let whole: u64 = if whole.is_empty() { 0 } else { whole.parse().ok()? };
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
     let fraction: u64 = format!("{fraction:0<8}").parse().ok()?;
     whole.checked_mul(100_000_000)?.checked_add(fraction)
 }
@@ -297,7 +308,10 @@ mod tests {
             bitcoin_uri("bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT?amount=0.0015&label=x"),
             ("1BoatSLRHtKNngkdXEeobR76b53LETtpyT".into(), Some(150_000))
         );
-        assert_eq!(bitcoin_uri("bitcoin:tb1qabc?amount=2"), ("tb1qabc".into(), Some(200_000_000)));
+        assert_eq!(
+            bitcoin_uri("bitcoin:tb1qabc?amount=2"),
+            ("tb1qabc".into(), Some(200_000_000))
+        );
         assert_eq!(bitcoin_uri("bitcoin:tb1qabc?amount=0.123456789").1, None);
     }
 }

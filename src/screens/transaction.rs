@@ -1,7 +1,4 @@
-use freya::{
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
@@ -19,7 +16,10 @@ pub struct TransactionScreen;
 impl Component for TransactionScreen {
     fn render(&self) -> impl IntoElement {
         let Some(id) = use_consume::<SelectedTx>().0.read().clone() else {
-            return rect().expanded().child(page_header("Transaction", true)).into_element();
+            return rect()
+                .expanded()
+                .child(page_header("Transaction", true))
+                .into_element();
         };
         let engine = use_engine();
         let refresh = use_refresh();
@@ -44,7 +44,12 @@ impl Component for TransactionScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Transaction", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }
@@ -79,12 +84,18 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
         rows.push(kv_row("Fee", fmt::sats(tx.fee_sat)));
     }
     if let Some(peer) = &detail.peer {
-        rows.push(kv_row(if tx.kind.incoming() { "From" } else { "To" }, peer.clone()));
+        rows.push(kv_row(
+            if tx.kind.incoming() { "From" } else { "To" },
+            peer.clone(),
+        ));
     }
     if let (Some(expires_at), TxStatus::Pending) = (detail.expires_at, tx.status) {
         rows.push(kv_row("Expires", fmt::relative_and_when(expires_at)));
     }
-    rows.push(field(if cassis { "Payment hash" } else { "Id" }, tx.id.clone()));
+    rows.push(field(
+        if cassis { "Payment hash" } else { "Id" },
+        tx.id.clone(),
+    ));
     if let Some(request) = &detail.payment_request {
         rows.push(field("Paid to", request.clone()));
     }
@@ -200,13 +211,15 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
                 ]))
                 .maybe_child(uri.map(|uri| {
                     let id = session.id.0.clone();
-                    wide_button("Reopen the order").outline().on_press(move |_| {
-                        pending_flow.set(Some(FlowRequest {
-                            uri: uri.clone(),
-                            session: Some(id.clone()),
-                        }));
-                        let _ = RouterContext::get().push(Route::Order);
-                    })
+                    wide_button("Reopen the order")
+                        .outline()
+                        .on_press(move |_| {
+                            pending_flow.set(Some(FlowRequest {
+                                uri: uri.clone(),
+                                session: Some(id.clone()),
+                            }));
+                            let _ = RouterContext::get().push(Route::Order);
+                        })
                 }))
         }))
 }

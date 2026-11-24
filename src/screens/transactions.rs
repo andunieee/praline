@@ -37,6 +37,11 @@ impl Component for TransactionsScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Transactions", false))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
     }
 }

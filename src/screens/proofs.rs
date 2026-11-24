@@ -1,9 +1,6 @@
 //! The proofs of a mint as pills that wrap, each opening to what there is to know of it.
 
-use freya::{
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
@@ -23,7 +20,11 @@ fn proof_pill(text: String, note: Option<String>, open: bool, dim: bool) -> Rect
         .cross_align(Alignment::center())
         .padding((7., 12.))
         .corner_radius(99.)
-        .background(if open { ACCENT.with_a(48) } else { colors.surface_secondary })
+        .background(if open {
+            ACCENT.with_a(48)
+        } else {
+            colors.surface_secondary
+        })
         .border(
             Border::new()
                 .fill(if open { ACCENT } else { colors.border })
@@ -35,7 +36,11 @@ fn proof_pill(text: String, note: Option<String>, open: bool, dim: bool) -> Rect
             label()
                 .font_size(14.)
                 .font_weight(FontWeight::BOLD)
-                .color(if dim { colors.text_secondary } else { colors.text_primary })
+                .color(if dim {
+                    colors.text_secondary
+                } else {
+                    colors.text_primary
+                })
                 .max_lines(1)
                 .text(text),
         )
@@ -199,7 +204,8 @@ impl Component for LockedProofs {
                         )
                         .key(secret.clone())
                         .on_press(move |_| {
-                            let next = (open.read().as_ref() != Some(&secret)).then(|| secret.clone());
+                            let next =
+                                (open.read().as_ref() != Some(&secret)).then(|| secret.clone());
                             open.set(next);
                         })
                         .into_element()

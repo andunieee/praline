@@ -1,16 +1,11 @@
-use freya::{
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     engine::Withdrawal,
     fmt,
+    scan::{VIEWFINDER, Viewfinder},
     screens::use_selected_mint,
     state::PendingInvoice,
-    scan::{VIEWFINDER, Viewfinder},
     ui::*,
 };
 
@@ -63,7 +58,11 @@ impl Component for WithdrawScreen {
         let quote = {
             let (engine, url) = (engine.clone(), url.clone());
             move |_| {
-                let text = invoice.read().trim().trim_start_matches("lightning:").to_owned();
+                let text = invoice
+                    .read()
+                    .trim()
+                    .trim_start_matches("lightning:")
+                    .to_owned();
                 if text.is_empty() || busy() {
                     return;
                 }
@@ -107,10 +106,14 @@ impl Component for WithdrawScreen {
                         .child("Paste"),
                 )
                 .child(
-                    wide_button(if busy() { "Asking the mint…" } else { "Continue" })
-                        .filled()
-                        .enabled(!invoice.read().trim().is_empty() && !busy())
-                        .on_press(quote),
+                    wide_button(if busy() {
+                        "Asking the mint…"
+                    } else {
+                        "Continue"
+                    })
+                    .filled()
+                    .enabled(!invoice.read().trim().is_empty() && !busy())
+                    .on_press(quote),
                 )
                 .into_element(),
             Stage::Quote(w) => {
@@ -126,7 +129,10 @@ impl Component for WithdrawScreen {
                             .background(colors.surface_secondary)
                             .child(kv_row("Pays", fmt::sats(w.amount_sat)))
                             .child(divider())
-                            .child(kv_row("Lightning fee, at most", fmt::sats(w.fee_reserve_sat)))
+                            .child(kv_row(
+                                "Lightning fee, at most",
+                                fmt::sats(w.fee_reserve_sat),
+                            ))
                             .child(divider())
                             .child(kv_row(
                                 "Total, at most",
@@ -197,7 +203,12 @@ impl Component for WithdrawScreen {
             .width(Size::fill())
             .height(Size::fill())
             .child(page_header("Withdraw", true))
-            .child(rect().width(Size::fill()).padding((4., 16., 24., 16.)).child(body))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .child(body),
+            )
             .into_element()
     }
 }

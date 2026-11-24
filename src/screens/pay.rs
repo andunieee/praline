@@ -1,29 +1,11 @@
-use freya::{
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
     fmt,
-    screens::{
-        PayCard,
-        Sheet,
-        message_card,
-        sheet_card,
-    },
-    state::{
-        FlowRequest,
-        PendingFlow,
-        PendingInvoice,
-        SelectedMint,
-    },
-    scan::{
-        VIEWFINDER,
-        Viewfinder,
-    },
+    scan::{VIEWFINDER, Viewfinder},
+    screens::{PayCard, Sheet, message_card, sheet_card},
+    state::{FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
     ui::*,
 };
 
@@ -47,8 +29,15 @@ fn classify(raw: &str) -> Scanned {
         Scanned::Token(text.to_owned())
     } else if text.starts_with('{') {
         Scanned::Cassis(text.to_owned())
-    } else if ["lnbc", "lntb", "lnbcrt", "lntbs"].iter().any(|p| bare.starts_with(p)) {
-        let skip = if lower.starts_with("lightning:") { "lightning:".len() } else { 0 };
+    } else if ["lnbc", "lntb", "lnbcrt", "lntbs"]
+        .iter()
+        .any(|p| bare.starts_with(p))
+    {
+        let skip = if lower.starts_with("lightning:") {
+            "lightning:".len()
+        } else {
+            0
+        };
         Scanned::Lightning(text[skip..].to_owned())
     } else {
         Scanned::Order(text.to_owned())
@@ -88,9 +77,9 @@ impl Component for PayScreen {
                             if outcome.is_ok() {
                                 bump(refresh);
                             }
-                            message.set(Some(outcome.map(|(_, sats)| {
-                                format!("Received {}", fmt::sats(sats))
-                            })));
+                            message.set(Some(
+                                outcome.map(|(_, sats)| format!("Received {}", fmt::sats(sats))),
+                            ));
                             busy.set(false);
                         });
                     }
@@ -143,7 +132,9 @@ impl Component for PayScreen {
                         let engine = engine.clone();
                         spawn(async move {
                             let resolved = engine
-                                .run(async move { freya_cop::resolve(&text).await.map_err(|e| e.to_string()) })
+                                .run(async move {
+                                    freya_cop::resolve(&text).await.map_err(|e| e.to_string())
+                                })
                                 .await;
                             match resolved {
                                 Ok(uri) => {
@@ -182,7 +173,11 @@ impl Component for PayScreen {
                 let _ = refresh();
                 let engine = engine.clone();
                 async move {
-                    let mut flows = engine.db().cop_sessions().all().map_err(|e| e.to_string())?;
+                    let mut flows = engine
+                        .db()
+                        .cop_sessions()
+                        .all()
+                        .map_err(|e| e.to_string())?;
                     flows.sort_by_key(|f| std::cmp::Reverse(f.last_opened));
                     flows.truncate(8);
                     Ok::<_, String>(flows)
@@ -196,7 +191,10 @@ impl Component for PayScreen {
                 .filter_map(|flow| {
                     let uri = freya_cop::CopUri::parse(&flow.uri).ok()?;
                     let session = flow.id.0.clone();
-                    let title = flow.name.clone().unwrap_or_else(|| fmt::short(&uri.endpoint));
+                    let title = flow
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| fmt::short(&uri.endpoint));
                     let colors = palette();
                     Some(
                         rect()
