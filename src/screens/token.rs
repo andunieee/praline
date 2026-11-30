@@ -122,18 +122,16 @@ impl Component for ReceiveTokenScreen {
         let mut busy = use_state(|| false);
         let mut result = use_state(|| None::<Result<u64, String>>);
 
-        let live = use_state(|| false);
-
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    live.set(false);
                     token.set(contents.trim().to_owned());
+                    // Keep the camera live so another code can replace this one.
+                    crate::scanner::resume();
                 }
             });
         }
@@ -172,11 +170,7 @@ impl Component for ReceiveTokenScreen {
                     .padding((4., 16., 24., 16.))
                     .spacing(12.)
                     .cross_align(Alignment::center())
-                    .child(Viewfinder {
-                        size: VIEWFINDER,
-                        live: live(),
-                        toggle: Some(live),
-                    })
+                    .child(Viewfinder { size: VIEWFINDER })
                     .child(
                         Input::new(token)
                             .width(Size::fill())

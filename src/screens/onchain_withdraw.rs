@@ -34,22 +34,21 @@ impl Component for OnchainWithdrawScreen {
         let mut chosen = use_state(|| 0usize);
         let mut stage = use_state(|| Stage::Details);
         let mut busy = use_state(|| false);
-        let live = use_state(|| false);
-
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let (mut live, mut amount) = (live, amount);
+            let mut amount = amount;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    live.set(false);
                     let (scanned, sats) = bitcoin_uri(&contents);
                     address.set(scanned);
                     if let Some(sats) = sats {
                         amount.set(sats);
                     }
+                    // Keep the camera live so another code can replace this one.
+                    crate::scanner::resume();
                 }
             });
         }
@@ -86,11 +85,7 @@ impl Component for OnchainWithdrawScreen {
                 .width(Size::fill())
                 .spacing(12.)
                 .cross_align(Alignment::center())
-                .child(Viewfinder {
-                    size: VIEWFINDER,
-                    live: live(),
-                    toggle: Some(live),
-                })
+                .child(Viewfinder { size: VIEWFINDER })
                 .child(
                     Input::new(address)
                         .width(Size::fill())

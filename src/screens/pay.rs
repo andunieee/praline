@@ -63,8 +63,9 @@ impl Component for PayScreen {
 
         let open = {
             let engine = engine.clone();
-            move |raw: String| {
+            move |raw: String, from_scan: bool| {
                 if raw.trim().is_empty() || busy() {
+                    rescan(from_scan);
                     return;
                 }
                 message.set(None);
@@ -76,6 +77,8 @@ impl Component for PayScreen {
                             let outcome = engine.receive_token(&token).await;
                             if outcome.is_ok() {
                                 bump(refresh);
+                            } else {
+                                rescan(from_scan);
                             }
                             message.set(Some(
                                 outcome.map(|(_, sats)| format!("Received {}", fmt::sats(sats))),
@@ -96,12 +99,19 @@ impl Component for PayScreen {
                                             pending_invoice.set(Some(invoice));
                                             let _ = RouterContext::get().push(Route::Withdraw);
                                         }
-                                        None => message.set(Some(Err(
-                                            "None of your mints pays Lightning invoices.".into(),
-                                        ))),
+                                        None => {
+                                            message.set(Some(Err(
+                                                "None of your mints pays Lightning invoices."
+                                                    .into(),
+                                            )));
+                                            rescan(from_scan);
+                                        }
                                     }
                                 }
-                                Err(e) => message.set(Some(Err(e))),
+                                Err(e) => {
+                                    message.set(Some(Err(e)));
+                                    rescan(from_scan);
+                                }
                             }
                             busy.set(false);
                         });
@@ -111,6 +121,7 @@ impl Component for PayScreen {
                             Ok(invoice) => invoice,
                             Err(e) => {
                                 message.set(Some(Err(format!("not a Cassis invoice: {e}"))));
+                                rescan(from_scan);
                                 return;
                             }
                         };
@@ -122,7 +133,10 @@ impl Component for PayScreen {
                                     input.set(String::new());
                                     sheet.set(Some(Sheet::Pay { offer }));
                                 }
-                                Err(e) => message.set(Some(Err(e))),
+                                Err(e) => {
+                                    message.set(Some(Err(e)));
+                                    rescan(from_scan);
+                                }
                             }
                             busy.set(false);
                         });
@@ -142,7 +156,10 @@ impl Component for PayScreen {
                                     input.set(String::new());
                                     let _ = RouterContext::get().push(Route::Order);
                                 }
-                                Err(e) => message.set(Some(Err(e))),
+                                Err(e) => {
+                                    message.set(Some(Err(e)));
+                                    rescan(from_scan);
+                                }
                             }
                             busy.set(false);
                         });
@@ -151,18 +168,21 @@ impl Component for PayScreen {
             }
         };
 
-        let live = use_state(|| false);
-
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let (mut open, mut live) = (open.clone(), live);
+            let mut open = open.clone();
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    live.set(false);
-                    open(contents);
+                    open(contents, true);
+                }
+            });
+            // A scanned invoice opens a sheet: scan again once it is closed.
+            use_side_effect(move || {
+                if sheet.read().is_none() {
+                    crate::scanner::resume();
                 }
             });
         }
@@ -247,18 +267,14 @@ impl Component for PayScreen {
                     .padding((4., 16., 24., 16.))
                     .spacing(16.)
                     .cross_align(Alignment::center())
-                    .child(Viewfinder {
-                        size: VIEWFINDER,
-                        live: live(),
-                        toggle: Some(live),
-                    })
+                    .child(Viewfinder { size: VIEWFINDER })
                     .child(
                         Input::new(input)
                             .width(Size::fill())
                             .placeholder("cop://… · example.com/order · lnbc… · cashu…")
                             .on_submit({
                                 let mut open = open.clone();
-                                move |text: String| open(text)
+                                move |text: String| open(text, false)
                             }),
                     )
                     .child(
@@ -285,7 +301,7 @@ impl Component for PayScreen {
                                     .enabled(!input.read().trim().is_empty() && !busy())
                                     .on_press({
                                         let mut open = open.clone();
-                                        move |_| open(input.read().clone())
+                                        move |_| open(input.read().clone(), false)
                                     })
                                     .child(if busy() { "Opening…" } else { "Open" }),
                             ),
@@ -309,5 +325,13 @@ impl Component for PayScreen {
                 // Only a page offers money.
                 Sheet::Receive { .. } => rect(),
             }))
+    }
+}
+
+/// Starts the scanner again when a scanned code did not open anything.
+fn rescan(from_scan: bool) {
+    if from_scan {
+        #[cfg(target_os = "android")]
+        crate::scanner::resume();
     }
 }

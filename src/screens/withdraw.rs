@@ -39,18 +39,16 @@ impl Component for WithdrawScreen {
             }
         });
 
-        let live = use_state(|| false);
-
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    live.set(false);
                     invoice.set(lightning_invoice(&contents));
+                    // Keep the camera live so another code can replace this one.
+                    crate::scanner::resume();
                 }
             });
         }
@@ -84,11 +82,7 @@ impl Component for WithdrawScreen {
                 .width(Size::fill())
                 .spacing(12.)
                 .cross_align(Alignment::center())
-                .child(Viewfinder {
-                    size: VIEWFINDER,
-                    live: live(),
-                    toggle: Some(live),
-                })
+                .child(Viewfinder { size: VIEWFINDER })
                 .child(
                     Input::new(invoice)
                         .width(Size::fill())
