@@ -11,17 +11,28 @@ impl Component for HomeScreen {
         let refresh = use_refresh();
         let adding = use_state(|| false);
 
+        // The last mints loaded, kept while they load again so the cards stay mounted.
+        let mut last_held = use_state(|| None);
         let mints = use_future({
             let engine = engine.clone();
             move || {
                 let _ = refresh();
                 let engine = engine.clone();
-                async move { engine.mints().await }
+                async move {
+                    let held = engine.mints().await;
+                    if let Ok(held) = &held {
+                        last_held.set(Some(held.clone()));
+                    }
+                    held
+                }
             }
         });
 
-        let body: Element = match &*mints.state().read() {
-            FutureState::Fulfilled(Ok(list)) => {
+        let body: Element = match (&*mints.state().read(), &*last_held.read()) {
+            (FutureState::Fulfilled(Err(error)), _) => {
+                notice(error.clone(), NEGATIVE).into_element()
+            }
+            (_, Some(list)) => {
                 let order: Vec<String> = list.iter().map(|m| m.url.clone()).collect();
                 rect()
                     .width(Size::fill())
@@ -49,7 +60,6 @@ impl Component for HomeScreen {
                     .maybe(adding(), |el| el.child(AddMint { adding }))
                     .into_element()
             }
-            FutureState::Fulfilled(Err(error)) => notice(error.clone(), NEGATIVE).into_element(),
             _ => loading().into_element(),
         };
 
