@@ -1279,6 +1279,7 @@ dependencies = [
 [[package]]
 name = "cassis-cashu"
 version = "0.1.0"
+source = "git+https://github.com/andunieee/cassis?tag=v0.6.0#3360eeb0d04dac75a4aa5c9acf8580af04caf4b7"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1296,6 +1297,7 @@ dependencies = [
 [[package]]
 name = "cassis-core"
 version = "0.1.0"
+source = "git+https://github.com/andunieee/cassis?tag=v0.6.0#3360eeb0d04dac75a4aa5c9acf8580af04caf4b7"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1325,6 +1327,7 @@ dependencies = [
 [[package]]
 name = "cassis-networks"
 version = "0.1.0"
+source = "git+https://github.com/andunieee/cassis?tag=v0.6.0#3360eeb0d04dac75a4aa5c9acf8580af04caf4b7"
 dependencies = [
  "cassis-cashu",
  "cassis-core",
@@ -1334,6 +1337,7 @@ dependencies = [
 [[package]]
 name = "cassis-wallet"
 version = "0.1.0"
+source = "git+https://github.com/andunieee/cassis?tag=v0.6.0#3360eeb0d04dac75a4aa5c9acf8580af04caf4b7"
 dependencies = [
  "async-trait",
  "cassis-core",
@@ -2910,13 +2914,17 @@ dependencies = [
  "freya-sdk",
  "futures-channel",
  "paste",
+ "reqwest 0.12.28",
  "torin",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "freya-cop"
-version = "0.1.1"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "109427e014f9564d1d6d5e5cbb51f2b59afe31b672f3d17a63940539ffb4d38a"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -2989,12 +2997,16 @@ dependencies = [
 
 [[package]]
 name = "freya-hypereffect"
-version = "0.1.1"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb4c01029d198e9581e8f0e6da3b1a09ba1845d2e33f41aa5a28858d2f73f51d"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "freya",
+ "freya-components",
  "hypereffect",
+ "serde",
 ]
 
 [[package]]
@@ -3877,7 +3889,9 @@ dependencies = [
 
 [[package]]
 name = "hypereffect"
-version = "0.6.3"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "612c20ff6ff82b06426891d305ccd6808581bd740cc99583efeee7d2cdf80ec4"
 dependencies = [
  "cel",
  "serde",
@@ -7198,7 +7212,10 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",

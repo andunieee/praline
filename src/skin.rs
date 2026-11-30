@@ -115,7 +115,24 @@ impl Skin for PralineSkin {
 
     fn progress(&self, props: ProgressProps) -> Element {
         let colors = palette();
-        let fraction = props.fraction.clamp(0., 1.);
+        let bar: Element = match props.fraction {
+            Some(fraction) => rect()
+                .horizontal()
+                .width(Size::fill())
+                .height(Size::px(6.))
+                .corner_radius(3.)
+                .background(colors.surface_tertiary)
+                .child(
+                    rect()
+                        .width(Size::percent(fraction.clamp(0., 1.) * 100.))
+                        .height(Size::fill())
+                        .corner_radius(3.)
+                        .background(ACCENT),
+                )
+                .into_element(),
+            // Not known how far along: a spinner.
+            None => CircularLoader::new().size(28.).into_element(),
+        };
         rect()
             .width(Size::fill())
             .spacing(6.)
@@ -127,21 +144,7 @@ impl Skin for PralineSkin {
                         .text(text),
                 )
             })
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .height(Size::px(6.))
-                    .corner_radius(3.)
-                    .background(colors.surface_tertiary)
-                    .child(
-                        rect()
-                            .width(Size::percent(fraction * 100.))
-                            .height(Size::fill())
-                            .corner_radius(3.)
-                            .background(ACCENT),
-                    ),
-            )
+            .child(bar)
             .into_element()
     }
 }

@@ -302,7 +302,16 @@ impl PortalFlow {
         let params: HashMap<String, String> =
             match lines.next_line().await.map_err(|e| e.to_string())? {
                 Some(line) => match RendererMessage::parse(&line) {
-                    Ok(RendererMessage::Hello { params }) => params.into_iter().collect(),
+                    Ok(RendererMessage::Hello(body)) => body
+                        .get("params")
+                        .and_then(serde_json::Value::as_object)
+                        .map(|params| {
+                            params
+                                .iter()
+                                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     _ => return Err("the flow does not start with a hello".into()),
                 },
                 None => return Ok(()),
