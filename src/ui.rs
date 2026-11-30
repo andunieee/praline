@@ -382,6 +382,25 @@ pub fn wide_button(text: impl Into<String>) -> Button {
     button().expanded().width(Size::fill()).child(text.into())
 }
 
+/// Actions laid out two to a line: a pair shares the line, and a third goes below them.
+pub fn action_rows(actions: Vec<Element>) -> Rect {
+    rect()
+        .width(Size::fill())
+        .spacing(8.)
+        .children(actions.chunks(2).map(|row| {
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .spacing(8.)
+                .children(
+                    row.iter()
+                        .cloned()
+                        .map(|action| rect().width(Size::flex(1.)).child(action).into_element()),
+                )
+        }))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Key {
     Digit(u64),

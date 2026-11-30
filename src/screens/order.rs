@@ -410,17 +410,17 @@ impl Component for PayCard {
                     }))
                     .into_element()
             })
-            .child(
+            .child(action_rows(vec![
                 wide_button(if busy() { "Paying…" } else { "Pay" })
                     .filled()
                     .enabled(can_pay)
-                    .on_press(pay),
-            )
-            .child(
+                    .on_press(pay)
+                    .into_element(),
                 wide_button(if busy() { "Close" } else { "Not now" })
                     .flat()
-                    .on_press(move |_| state.set(None)),
-            )
+                    .on_press(move |_| state.set(None))
+                    .into_element(),
+            ]))
     }
 }
 
@@ -553,7 +553,7 @@ impl Component for ReceiveCard {
                     }))
                     .into_element()
             })
-            .child(
+            .child(action_rows(vec![
                 wide_button(if busy() {
                     "Making the invoice…"
                 } else {
@@ -561,13 +561,13 @@ impl Component for ReceiveCard {
                 })
                 .filled()
                 .enabled(!mints.is_empty() && !busy())
-                .on_press(accept),
-            )
-            .child(
+                .on_press(accept)
+                .into_element(),
                 wide_button("Decline")
                     .flat()
                     .enabled(!busy())
-                    .on_press(move |_| state.set(None)),
-            )
+                    .on_press(move |_| state.set(None))
+                    .into_element(),
+            ]))
     }
 }
