@@ -107,6 +107,7 @@ impl Engine {
                 db: home.db.clone(),
                 span: tracing::info_span!("praline"),
                 serve: true,
+                settle_interval: cassis_wallet::DEFAULT_SETTLE_INTERVAL,
             },
             Vec::new(),
         ))?;
