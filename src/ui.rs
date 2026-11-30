@@ -586,16 +586,23 @@ impl Component for TxRow {
                     .width(Size::flex(1.))
                     .spacing(3.)
                     .child(
+                        // Wraps, so on narrow screens the pill goes under the kind instead of
+                        // crowding the amount.
                         rect()
                             .horizontal()
-                            .spacing(8.)
-                            .cross_align(Alignment::center())
+                            .width(Size::fill())
+                            .content(Content::wrap_spacing(4.))
+                            .spacing(6.)
                             .child(
-                                label()
-                                    .font_size(12.)
-                                    .font_weight(FontWeight::BOLD)
-                                    .color(tint)
-                                    .text(tx.kind.label()),
+                                // Padded like the pill, so the two line up without alignment,
+                                // which wrapping content does not do.
+                                rect().padding((3., 0.)).child(
+                                    label()
+                                        .font_size(12.)
+                                        .font_weight(FontWeight::BOLD)
+                                        .color(tint)
+                                        .text(tx.kind.label()),
+                                ),
                             )
                             .maybe_child(status),
                     )
