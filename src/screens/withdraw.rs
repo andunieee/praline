@@ -153,11 +153,13 @@ impl Component for WithdrawScreen {
                                 });
                             }),
                     )
-                    .child(
+                    // A payment under way cannot be canceled anymore, so there is nothing to
+                    // cancel.
+                    .maybe_child((!busy()).then(|| {
                         wide_button("Cancel")
                             .flat()
-                            .on_press(move |_| stage.set(Stage::Invoice)),
-                    )
+                            .on_press(move |_| stage.set(Stage::Invoice))
+                    }))
                     .into_element()
             }
             Stage::Done(fee) => rect()
