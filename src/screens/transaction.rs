@@ -15,12 +15,26 @@ pub struct TransactionScreen;
 
 impl Component for TransactionScreen {
     fn render(&self) -> impl IntoElement {
-        let Some(id) = use_consume::<SelectedTx>().0.read().clone() else {
-            return rect()
+        // The detail's hooks live in a component of their own, so none are skipped while nothing
+        // is selected.
+        match use_consume::<SelectedTx>().0.read().clone() {
+            Some(id) => TransactionDetail { id }.into_element(),
+            None => rect()
                 .expanded()
                 .child(page_header("Transaction", true))
-                .into_element();
-        };
+                .into_element(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct TransactionDetail {
+    id: String,
+}
+
+impl Component for TransactionDetail {
+    fn render(&self) -> impl IntoElement {
+        let id = self.id.clone();
         let engine = use_engine();
         let refresh = use_refresh();
         let pending_flow = use_consume::<PendingFlow>().0;
