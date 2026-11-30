@@ -19,7 +19,6 @@ use crate::{
 pub(crate) enum Sheet {
     Pay {
         offer: PaymentOffer,
-        memo: Option<String>,
     },
     /// The server offers money.
     Receive {
@@ -143,11 +142,11 @@ fn remember(engine: &Engine, session: &CopSession) {
 
 fn handle_event(engine: &Engine, mut sheet: State<Option<Sheet>>, event: CopEvent) {
     match event {
-        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => {
+        CopEvent::Invoice(InvoiceOffer { invoice }) => {
             let engine = engine.clone();
             spawn(async move {
                 match engine.offer(invoice).await {
-                    Ok(offer) => sheet.set(Some(Sheet::Pay { offer, memo })),
+                    Ok(offer) => sheet.set(Some(Sheet::Pay { offer })),
                     Err(e) => sheet.set(Some(Sheet::Message(Err(e)))),
                 }
             });
@@ -155,7 +154,7 @@ fn handle_event(engine: &Engine, mut sheet: State<Option<Sheet>>, event: CopEven
         CopEvent::InvoiceRequest(request) => {
             let engine = engine.clone();
             spawn(async move {
-                match engine.receivable_mints(&request.networks).await {
+                match engine.receivable_mints().await {
                     Ok(mints) => sheet.set(Some(Sheet::Receive { request, mints })),
                     Err(e) => sheet.set(Some(Sheet::Message(Err(e)))),
                 }
@@ -184,9 +183,7 @@ impl PartialEq for SheetView {
 impl PartialEq for Sheet {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Sheet::Pay { offer: a, memo: x }, Sheet::Pay { offer: b, memo: y }) => {
-                a == b && x == y
-            }
+            (Sheet::Pay { offer: a }, Sheet::Pay { offer: b }) => a == b,
             (
                 Sheet::Receive {
                     request: a,
@@ -209,9 +206,8 @@ impl Component for SheetView {
         let card = sheet_card();
 
         match &self.sheet {
-            Sheet::Pay { offer, memo } => overlay(card.child(PayCard {
+            Sheet::Pay { offer } => overlay(card.child(PayCard {
                 offer: offer.clone(),
-                memo: memo.clone(),
                 state,
                 peer: self.peer.clone(),
                 cop_session: Some(self.session.borrow().session().to_owned()),
@@ -261,7 +257,6 @@ pub(crate) fn message_card(
 #[derive(PartialEq)]
 pub(crate) struct PayCard {
     pub offer: PaymentOffer,
-    pub memo: Option<String>,
     pub state: State<Option<Sheet>>,
     pub peer: Option<String>,
     /// The COP session it is paid in, when a page asked for it.
@@ -275,6 +270,8 @@ impl Component for PayCard {
         let colors = palette();
         let mut chosen = use_state(|| 0usize);
         let mut busy = use_state(|| false);
+        // A label of the payer's own for the payment, kept in the history.
+        let note = use_state(String::new);
         let mut state = self.state;
         let offer = self.offer.clone();
         let options = offer.options.clone();
@@ -283,18 +280,21 @@ impl Component for PayCard {
 
         let pay = {
             let (engine, offer) = (engine.clone(), offer.clone());
-            let notes = PaymentNotes {
-                peer: self.peer.clone(),
-                memo: self.memo.clone(),
-                cop_session: self.cop_session.clone(),
-            };
+            let peer = self.peer.clone();
+            let cop_session = self.cop_session.clone();
             let current = current.clone();
             move |_| {
                 let Some(option) = current.clone() else {
                     return;
                 };
+                let typed = note.read().trim().to_owned();
+                let notes = PaymentNotes {
+                    peer: peer.clone(),
+                    memo: (!typed.is_empty()).then_some(typed),
+                    cop_session: cop_session.clone(),
+                };
                 busy.set(true);
-                let (engine, offer, notes) = (engine.clone(), offer.clone(), notes.clone());
+                let (engine, offer) = (engine.clone(), offer.clone());
                 spawn(async move {
                     let outcome = engine.pay(&offer, &option.mint_url, notes).await;
                     bump(refresh);
@@ -337,10 +337,14 @@ impl Component for PayCard {
                         offer
                             .description
                             .clone()
-                            .map(|d| kv_row("For", d).into_element()),
+                            .map(|d| kv_row("Description", d).into_element()),
                     )
-                    .maybe_child(self.memo.clone().map(|m| kv_row("Note", m).into_element()))
                     .child(kv_row("Expires", fmt::relative(offer.expires_at))),
+            )
+            .child(
+                Input::new(note)
+                    .width(Size::fill())
+                    .placeholder("Note (optional)"),
             )
             .child(if options.is_empty() {
                 notice(
@@ -468,8 +472,8 @@ impl Component for ReceiveCard {
                         .invoice_for_offer(
                             &url,
                             request.amount_sat,
-                            request.memo.clone(),
-                            request.expires_in,
+                            request.description.clone(),
+                            None,
                             peer,
                         )
                         .await;
@@ -504,16 +508,14 @@ impl Component for ReceiveCard {
             )
             .maybe_child(
                 request
-                    .memo
+                    .description
                     .clone()
-                    .map(|m| kv_row("For", m).into_element()),
+                    .filter(|d| !d.trim().is_empty())
+                    .map(|d| kv_row("Description", d).into_element()),
             )
             .child(if mints.is_empty() {
                 notice(
-                    format!(
-                        "You have no mint on any network it can pay from ({}).",
-                        request.networks.join(", ")
-                    ),
+                    "You have no mint on Cassis to receive it at. Add one first.",
                     NEGATIVE,
                 )
                 .into_element()

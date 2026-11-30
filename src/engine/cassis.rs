@@ -320,18 +320,11 @@ impl Engine {
         .await
     }
 
-    /// The mints that can receive on one of the `networks` a server offered to pay from, with the
-    /// sats it offers.
-    pub async fn receivable_mints(
-        &self,
-        networks: &[String],
-    ) -> Result<Vec<(String, String)>, String> {
+    /// The mints that can receive a payment a server offers, with their names.
+    pub async fn receivable_mints(&self) -> Result<Vec<(String, String)>, String> {
         let mut found = Vec::new();
         for summary in self.mints().await? {
-            let Some(id) = cassis_network(&summary.url) else {
-                continue;
-            };
-            if self.on_cassis(&summary.url) && networks.iter().any(|n| *n == id.0) {
+            if cassis_network(&summary.url).is_some() && self.on_cassis(&summary.url) {
                 found.push((summary.url.clone(), summary.title()));
             }
         }

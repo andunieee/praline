@@ -504,15 +504,13 @@ mod tests {
             unreachable!()
         };
         println!("refund offered: {request:?}");
-        let mints = engine
-            .run_blocking(engine.receivable_mints(&request.networks))
-            .unwrap();
+        let mints = engine.run_blocking(engine.receivable_mints()).unwrap();
         let invoice = engine
             .run_blocking(engine.invoice_for_offer(
                 &mints[0].0,
                 request.amount_sat,
-                request.memo.clone(),
-                request.expires_in,
+                request.description.clone(),
+                None,
                 Some("demo".into()),
             ))
             .expect("invoice");

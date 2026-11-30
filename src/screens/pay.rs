@@ -120,7 +120,7 @@ impl Component for PayScreen {
                             match engine.offer(invoice).await {
                                 Ok(offer) => {
                                     input.set(String::new());
-                                    sheet.set(Some(Sheet::Pay { offer, memo: None }));
+                                    sheet.set(Some(Sheet::Pay { offer }));
                                 }
                                 Err(e) => message.set(Some(Err(e))),
                             }
@@ -299,9 +299,8 @@ impl Component for PayScreen {
                     }),
             )
             .maybe_child(sheet.read().clone().map(|s| match s {
-                Sheet::Pay { offer, memo } => overlay(sheet_card().child(PayCard {
+                Sheet::Pay { offer } => overlay(sheet_card().child(PayCard {
                     offer,
-                    memo,
                     state: sheet,
                     peer: None,
                     cop_session: None,
