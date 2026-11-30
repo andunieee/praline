@@ -494,7 +494,7 @@ impl Component for TxRow {
             _ => (glyph, tint),
         };
         let amount_color = match tx.status {
-            TxStatus::Failed => colors.text_secondary,
+            TxStatus::Failed | TxStatus::LikelyFailed => colors.text_secondary,
             _ if tx.kind.incoming() => POSITIVE,
             _ => colors.text_primary,
         };
@@ -571,6 +571,7 @@ impl Component for TxRow {
 pub fn tx_status_pill(status: TxStatus) -> Option<Rect> {
     match status {
         TxStatus::Pending => Some(pill("Pending", ACCENT)),
+        TxStatus::LikelyFailed => Some(pill("Likely failed", ACCENT)),
         TxStatus::Failed => Some(pill("Failed", NEGATIVE)),
         TxStatus::Done => None,
     }

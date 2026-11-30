@@ -59,17 +59,19 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
     let colors = palette();
     let tx = &detail.view;
     let amount_color = match tx.status {
-        TxStatus::Failed => colors.text_secondary,
+        TxStatus::Failed | TxStatus::LikelyFailed => colors.text_secondary,
         _ if tx.kind.incoming() => POSITIVE,
         _ => colors.text_primary,
     };
     let tint = match tx.status {
         TxStatus::Failed => NEGATIVE,
+        TxStatus::LikelyFailed => ACCENT,
         _ if tx.kind.incoming() => POSITIVE,
         _ => OUTGOING,
     };
     let status = match tx.status {
         TxStatus::Pending => "Pending",
+        TxStatus::LikelyFailed => "Pending, likely failed",
         TxStatus::Done => "Done",
         TxStatus::Failed => "Failed",
     };
@@ -89,7 +91,9 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
             peer.clone(),
         ));
     }
-    if let (Some(expires_at), TxStatus::Pending) = (detail.expires_at, tx.status) {
+    if let (Some(expires_at), TxStatus::Pending | TxStatus::LikelyFailed) =
+        (detail.expires_at, tx.status)
+    {
         rows.push(kv_row("Expires", fmt::relative_and_when(expires_at)));
     }
     rows.push(field(

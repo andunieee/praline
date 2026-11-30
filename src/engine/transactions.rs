@@ -88,6 +88,9 @@ impl TxKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxStatus {
     Pending,
+    /// A Cassis payment that reported an error after locking its proofs: the payee can still
+    /// claim them until they are refunded.
+    LikelyFailed,
     Done,
     Failed,
 }
@@ -186,6 +189,7 @@ fn cassis_view(t: &CassisTx) -> TxView {
         description,
         at: t.at,
         status: match t.status {
+            CassisStatus::Pending if t.error.is_some() => TxStatus::LikelyFailed,
             CassisStatus::Pending => TxStatus::Pending,
             CassisStatus::Done => TxStatus::Done,
             CassisStatus::Failed => TxStatus::Failed,

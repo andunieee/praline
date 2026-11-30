@@ -305,7 +305,15 @@ impl Engine {
                     })
                 }
                 Err(error) => {
-                    row.status = CassisStatus::Failed;
+                    // Once proofs are locked the payee can still claim them whatever the report
+                    // says, so the payment stays pending until it is claimed or refunded.
+                    let payment_hash = row.payment_hash.0.clone();
+                    let locked = engine
+                        .locked_proofs(|_, hash| hash == payment_hash)
+                        .is_ok_and(|proofs| !proofs.is_empty());
+                    if !locked {
+                        row.status = CassisStatus::Failed;
+                    }
                     row.error = Some(error.clone());
                     engine
                         .0
@@ -403,10 +411,7 @@ impl Engine {
         let Ok(rows) = self.0.db.cassis_txes().all() else {
             return;
         };
-        for mut row in rows
-            .into_iter()
-            .filter(|r| r.status == CassisStatus::Pending)
-        {
+        for mut row in rows.into_iter().filter(|r| r.status != CassisStatus::Done) {
             let done = hash_bytes(&row.payment_hash.0).is_some_and(|hash| {
                 self.0
                     .node
@@ -417,8 +422,22 @@ impl Engine {
                     .flatten()
                     .is_some()
             });
+            // A payment marked failed may still have been claimed: the node has the last word.
             if done {
                 row.status = CassisStatus::Done;
+                row.error = None;
+            } else if row.status != CassisStatus::Pending {
+                continue;
+            } else if row.direction == CassisDirection::Sent
+                && self
+                    .locked_proofs(|_, hash| hash == row.payment_hash.0.as_str())
+                    .is_ok_and(|proofs| !proofs.is_empty())
+            {
+                // Locked proofs can be claimed until they are refunded, invoice expired or not.
+                continue;
+            } else if row.error.is_some() {
+                // It reported an error after locking, and no proofs are left: they were refunded.
+                row.status = CassisStatus::Failed;
             } else if row.expires_at + 3600 < now {
                 row.status = CassisStatus::Failed;
                 row.error = Some("expired".into());
