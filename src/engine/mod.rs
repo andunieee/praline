@@ -87,6 +87,7 @@ impl PartialEq for Engine {
 impl Engine {
     /// Open the wallet in `dir`, creating it (with a new recovery phrase) on first use.
     pub fn start(dir: &Path) -> Result<Self, String> {
+        crate::install_crypto_provider();
         std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()

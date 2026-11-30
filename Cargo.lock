@@ -6584,6 +6584,7 @@ dependencies = [
  "orangedb",
  "qrcode",
  "rqrr",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",

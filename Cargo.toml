@@ -37,6 +37,7 @@ bip39 = "2.2.2"
 bitcoin = "0.32.2"
 uuid = { version = "1", features = ["v4"] }
 lowercase-hex = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tracing = "0.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
