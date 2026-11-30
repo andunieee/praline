@@ -105,9 +105,9 @@ impl Component for SettingsScreen {
                         "About this wallet",
                         rect()
                             .width(Size::fill())
-                            .child(kv_row("Cassis node", engine.node_id()))
+                            .child(field("Cassis node", engine.node_id()))
                             .child(divider())
-                            .child(kv_row("Data", engine.data_dir().display().to_string())),
+                            .child(field("Data", engine.data_dir().display().to_string())),
                     )),
             )
     }
