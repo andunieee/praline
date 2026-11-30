@@ -295,21 +295,28 @@ impl Component for PayCard {
                 };
                 busy.set(true);
                 let (engine, offer) = (engine.clone(), offer.clone());
-                spawn(async move {
+                // The sheet can be closed while it pays: the payment goes on, and the wallet
+                // shows how it went.
+                spawn_in_window(async move {
                     let outcome = engine.pay(&offer, &option.mint_url, notes).await;
                     bump(refresh);
-                    busy.set(false);
-                    state.set(Some(Sheet::Message(outcome.map(|paid| {
-                        if paid.fee_sat > 0 {
-                            format!(
-                                "Paid {} (fee {})",
-                                fmt::sats(paid.amount_sat),
-                                fmt::sats(paid.fee_sat)
-                            )
-                        } else {
-                            format!("Paid {}", fmt::sats(paid.amount_sat))
-                        }
-                    }))));
+                    if let Some(mut busy) = busy.try_write() {
+                        *busy = false;
+                    }
+                    // Closed while paying: don't reopen the sheet with the result.
+                    if state.peek().is_some() {
+                        state.set(Some(Sheet::Message(outcome.map(|paid| {
+                            if paid.fee_sat > 0 {
+                                format!(
+                                    "Paid {} (fee {})",
+                                    fmt::sats(paid.amount_sat),
+                                    fmt::sats(paid.fee_sat)
+                                )
+                            } else {
+                                format!("Paid {}", fmt::sats(paid.amount_sat))
+                            }
+                        }))));
+                    }
                 });
             }
         };
@@ -410,9 +417,8 @@ impl Component for PayCard {
                     .on_press(pay),
             )
             .child(
-                wide_button("Not now")
+                wide_button(if busy() { "Close" } else { "Not now" })
                     .flat()
-                    .enabled(!busy())
                     .on_press(move |_| state.set(None)),
             )
     }
