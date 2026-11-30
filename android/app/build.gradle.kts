@@ -19,10 +19,22 @@ android {
         applicationId = "dev.praline.wallet"
         minSdk = 24
         targetSdk = 36
-        val cargoVersion = Regex("""(?m)^version = "([^"]+)"""").find(rootProject.file("../Cargo.toml").readText())!!.groupValues[1]
-        versionName = cargoVersion
+        // The version is the git tag (Cargo.toml has no version field). -Pversion or VERSION overrides the
+        // lookup: the release workflow passes the tag it was started from.
+        val appVersion = (providers.gradleProperty("version").orNull ?: System.getenv("VERSION"))
+            ?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                providers.exec {
+                    workingDir = rootProject.projectDir.parentFile
+                    commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*")
+                    isIgnoreExitValue = true
+                }.standardOutput.asText.get().trim()
+            }.getOrDefault("").takeIf { it.isNotBlank() }
+            ?: "0.0.0"
+        versionName = appVersion.removePrefix("v")
         // 0.1.0 -> 1000, 1.4.7 -> 1004007
-        versionCode = cargoVersion.split(".").map { it.toInt() }.let { it[0] * 1_000_000 + it[1] * 1_000 + it[2] }
+        versionCode = maxOf(1, appVersion.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+            .let { (it.getOrElse(0) { 0 } * 1_000_000) + (it.getOrElse(1) { 0 } * 1_000) + it.getOrElse(2) { 0 } })
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

@@ -6,7 +6,7 @@
 # Usage: packaging/linux/stage.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+version=$(bash packaging/version.sh)
 cargo build --release --locked --bin praline
 target=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
 

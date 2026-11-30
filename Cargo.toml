@@ -1,6 +1,5 @@
 [package]
 name = "praline"
-version = "0.1.0"
 edition = "2024"
 description = "A Cashu wallet for desktop and Android"
 license = "MIT OR Apache-2.0"

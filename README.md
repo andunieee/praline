@@ -131,7 +131,7 @@ Android support in Freya is still experimental. Soft keyboard input is limited, 
 
 ## Publishing
 
-Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds every Linux, Windows, macOS and Android package, creates the GitHub release and, when the secrets below are set, publishes the APK to Zapstore ([`zapstore.yaml`](zapstore.yaml)). The tag must match the `version` in `Cargo.toml`.
+Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds every Linux, Windows, macOS and Android package, creates the GitHub release and, when the secrets below are set, publishes the APK to Zapstore ([`zapstore.yaml`](zapstore.yaml)). The tag is the version: `Cargo.toml` has no `version` field, and every package reads the `v*` tag (for example, `v1.2.3` releases version `1.2.3`).
 
 The build checks out the sibling crates that `Cargo.toml` refers to by path (`freya-hypereffect`, `freya-cop`, `hypereffect` and `cassis`) at the revisions pinned in the `env:` block of the workflow. Bump a revision there when the release should pick up a sibling change.
 

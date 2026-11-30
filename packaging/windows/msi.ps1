@@ -3,7 +3,12 @@
 # Usage: powershell -File packaging\windows\msi.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+$version = $env:VERSION
+if (-not $version) {
+    $version = git describe --tags --abbrev=0 --match "v*" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $version) { $version = "0.0.0" }
+}
+$version = $version -replace '^v', ''
 cargo build --release --locked --bin praline
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory

@@ -3,7 +3,7 @@
 # Needs rpmbuild. Usage: packaging/linux/rpm.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+version=$(bash packaging/version.sh)
 top=$(mktemp -d)
 root=$(realpath dist/stage/root)
 cat > "$top/praline.spec" <<SPEC
