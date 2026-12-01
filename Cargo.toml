@@ -45,6 +45,8 @@ env_logger = "0.11"
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
 jni = "0.22"
+# Already built by Freya; its events hand the soft keyboard's text to inputs.
+freya-core = "=0.6.0-alpha.1"
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 
 [lib]

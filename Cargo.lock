@@ -6573,6 +6573,7 @@ dependencies = [
  "env_logger",
  "freya",
  "freya-cop",
+ "freya-core",
  "freya-hypereffect",
  "freya-winit",
  "getrandom 0.3.4",
