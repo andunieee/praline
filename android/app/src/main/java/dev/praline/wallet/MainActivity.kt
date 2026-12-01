@@ -74,12 +74,19 @@ class MainActivity : NativeActivity() {
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout()
             )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            // The keyboard is reported apart: it covers the dock instead of pushing it up. Its
+            // inset can linger once it is gone, so only a visible one counts.
+            val ime = if (insets.isVisible(WindowInsetsCompat.Type.ime())) {
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            } else {
+                0
+            }
             nativeSetInsets(
                 bars.left / density,
                 bars.top / density,
                 bars.right / density,
-                maxOf(bars.bottom, ime) / density,
+                bars.bottom / density,
+                ime / density,
             )
             insets
         }
@@ -93,7 +100,13 @@ class MainActivity : NativeActivity() {
     /** Gives the keyboard an empty text, for an input that just got the focus. Called from Rust. */
     fun restartTextInput() = textInput.restart()
 
-    private external fun nativeSetInsets(left: Float, top: Float, right: Float, bottom: Float)
+    private external fun nativeSetInsets(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        keyboard: Float,
+    )
 
     override fun onResume() {
         super.onResume()

@@ -240,6 +240,7 @@ impl Component for Shell {
         crate::android::use_text_input();
         let mut width = use_state(|| 0f32);
         let wide = width() >= SIDEBAR_FROM;
+        let pan = crate::insets::use_keyboard_pan(insets);
 
         let tabs = [
             NavTab::new(Route::Pay, "Pay", lucide::qr_code, wide),
@@ -292,6 +293,7 @@ impl Component for Shell {
             .key("outlet")
             .width(if wide { Size::flex(1.) } else { Size::fill() })
             .height(if wide { Size::fill() } else { Size::flex(1.) })
+            .offset_y(-pan)
             .child(Outlet::<Route>::new());
 
         let root = rect()
