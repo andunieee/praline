@@ -6566,6 +6566,7 @@ dependencies = [
  "async-trait",
  "bip39",
  "bitcoin",
+ "bitreq",
  "cassis-core",
  "cassis-networks",
  "cassis-wallet",

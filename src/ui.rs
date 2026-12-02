@@ -3,7 +3,7 @@ use qrcode::{QrCode, render::svg};
 
 use crate::{
     app::Route,
-    engine::{DepositState, Engine, TxKind, TxStatus, TxView},
+    engine::{Engine, TxKind, TxStatus, TxView},
     fmt,
     state::{Refresh, SelectedTx},
 };
@@ -32,22 +32,31 @@ pub fn bump(mut refresh: State<u64>) {
     refresh.set(next);
 }
 
-/// Ask about a deposit every 10 seconds until it is received or can no longer be. Spawned by
-/// the screen showing it, so it stops when the screen is left; the wallet still asks about it
-/// every minute after.
-pub async fn wait_for_deposit(
-    engine: &Engine,
-    url: &str,
-    quote_id: &str,
-) -> Result<DepositState, String> {
-    loop {
-        match engine.check_deposit(url, quote_id).await? {
-            DepositState::Waiting => {
+/// What `load` gives, loaded on opening and whenever the wallet changes, and again every 10
+/// seconds while `live` says it may still change, for as long as the screen is open. What was
+/// loaded last stays shown meanwhile.
+pub fn use_live<T: 'static, F: Future<Output = Result<T, String>> + 'static>(
+    mut load: impl FnMut() -> F + 'static,
+    live: fn(&T) -> bool,
+) -> State<Option<Result<T, String>>> {
+    let refresh = use_refresh();
+    let mut tick = use_state(|| 0u64);
+    let mut shown = use_state(|| None);
+    use_future(move || {
+        let _ = (refresh(), tick());
+        let loading = load();
+        async move {
+            let loaded = loading.await;
+            let again = loaded.as_ref().is_ok_and(live);
+            shown.set(Some(loaded));
+            if again {
                 async_io::Timer::after(std::time::Duration::from_secs(10)).await;
+                let next = tick() + 1;
+                tick.set(next);
             }
-            done => return Ok(done),
         }
-    }
+    });
+    shown
 }
 
 pub fn icon(bytes: Bytes, size: f32, color: Color) -> SvgViewer {
@@ -560,7 +569,11 @@ impl Component for TxRow {
             _ if tx.kind.incoming() => POSITIVE,
             _ => colors.text_primary,
         };
-        let amount = fmt::signed_sats(tx.amount_sat, tx.kind.incoming());
+        // An address nothing was sent to yet has no amount.
+        let amount = match (tx.amount_sat, tx.status) {
+            (0, TxStatus::Pending) => String::new(),
+            _ => fmt::signed_sats(tx.amount_sat, tx.kind.incoming()),
+        };
         let status = tx_status_pill(tx.status);
         let selected = use_consume::<SelectedTx>().0;
         let id = tx.id.clone();

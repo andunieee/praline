@@ -1,11 +1,12 @@
-use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use freya::{clipboard::Clipboard, prelude::*, router::RouterContext};
 
 use crate::{
+    app::Route,
     engine::Withdrawal,
     fmt,
     scan::{VIEWFINDER, Viewfinder},
     screens::use_selected_mint,
-    state::PendingInvoice,
+    state::{PendingInvoice, SelectedTx},
     ui::*,
 };
 
@@ -13,7 +14,6 @@ use crate::{
 enum Stage {
     Invoice,
     Quote(Withdrawal),
-    Done(u64),
     Failed(String),
 }
 
@@ -31,6 +31,7 @@ impl Component for WithdrawScreen {
         let mut invoice = use_state(String::new);
         let mut stage = use_state(|| Stage::Invoice);
         let mut busy = use_state(|| false);
+        let selected_tx = use_consume::<SelectedTx>().0;
 
         let mut pending = use_consume::<PendingInvoice>().0;
         use_hook(move || {
@@ -142,14 +143,12 @@ impl Component for WithdrawScreen {
                                 let (engine, url, quote_id) =
                                     (engine.clone(), url.clone(), quote_id.clone());
                                 spawn(async move {
-                                    match engine.confirm_withdrawal(&url, &quote_id).await {
-                                        Ok(fee) => {
-                                            bump(refresh);
-                                            stage.set(Stage::Done(fee));
-                                        }
+                                    let paid = engine.confirm_withdrawal(&url, &quote_id).await;
+                                    busy.set(false);
+                                    match paid {
+                                        Ok(id) => show_transaction(id, selected_tx, refresh),
                                         Err(e) => stage.set(Stage::Failed(e)),
                                     }
-                                    busy.set(false);
                                 });
                             }),
                     )
@@ -162,27 +161,6 @@ impl Component for WithdrawScreen {
                     }))
                     .into_element()
             }
-            Stage::Done(fee) => rect()
-                .width(Size::fill())
-                .padding((24., 0.))
-                .spacing(14.)
-                .center()
-                .child(icon_badge(lucide::check(), 72., Color::WHITE, POSITIVE))
-                .child(
-                    label()
-                        .font_size(24.)
-                        .font_weight(FontWeight::BOLD)
-                        .text("Paid"),
-                )
-                .child(
-                    label()
-                        .color(colors.text_secondary)
-                        .text(format!("Lightning fee: {}", fmt::sats(fee))),
-                )
-                .child(wide_button("Done").filled().on_press(|_| {
-                    RouterContext::get().go_back();
-                }))
-                .into_element(),
             Stage::Failed(error) => rect()
                 .width(Size::fill())
                 .spacing(12.)
@@ -207,6 +185,18 @@ impl Component for WithdrawScreen {
             )
             .into_element()
     }
+}
+
+/// Go from a withdrawal just made to its transaction's screen, which follows it until it is
+/// settled.
+pub(crate) fn show_transaction(
+    id: String,
+    mut selected_tx: State<Option<String>>,
+    refresh: State<u64>,
+) {
+    bump(refresh);
+    selected_tx.set(Some(id));
+    let _ = RouterContext::get().replace(Route::Transaction);
 }
 
 /// The invoice of a scanned `lightning:` URI, which QR codes often carry in capitals.

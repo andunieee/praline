@@ -1,18 +1,26 @@
-use std::{str::FromStr, sync::Arc};
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 
 use cdk::{
     Amount,
     amount::SplitTarget,
     cdk_database::WalletDatabase,
     mint_url::MintUrl,
-    nuts::{CurrencyUnit, MintQuoteState, PaymentMethod, Token, nut00::KnownMethod},
-    wallet::{MeltOutcome, MeltQuote, MintQuote, ReceiveOptions, SendMemo, SendOptions, Wallet},
+    nuts::{
+        CurrencyUnit, MeltQuoteState, MintQuoteState, PaymentMethod, Token, nut00::KnownMethod,
+        nut04::MintMethodOptions,
+    },
+    wallet::{
+        MeltQuote, MintQuote, ReceiveOptions, SendMemo, SendOptions, Wallet,
+        types::{TransactionDirection, TransactionId, TransactionStatus},
+    },
 };
 
 use super::{
-    Engine,
+    Engine, chain,
     htlc::{refund_key, refundable_with, token_payment_hash},
-    store::{Blob, BlobKey, CassisDirection, CassisTxHash},
+    store::{
+        Blob, BlobKey, CassisDirection, CassisTxHash, DepositQuoteId, DepositRecord, unix_now,
+    },
     transactions::cassis_metadata,
 };
 
@@ -256,6 +264,7 @@ impl Engine {
                 )
                 .await
                 .map_err(|e| e.to_string())?;
+            engine.record_deposit(&quote)?;
             Ok(Deposit {
                 quote_id: quote.id,
                 invoice: quote.request,
@@ -266,20 +275,170 @@ impl Engine {
         .await
     }
 
-    /// Ask the mint where a deposit is, taking its ecash if it was paid. The screen showing it
-    /// asks every few seconds; every deposit is also asked about each minute while the app is
-    /// open, see [`Engine::sweep_deposits`].
-    ///
-    /// Asked one at a time rather than with cdk's subscription: mints without websocket
-    /// notifications for a quote's method get polled every 2 seconds by it, which runs into
-    /// their rate limits.
+    /// Keep what cdk does not of a deposit just asked for.
+    fn record_deposit(&self, quote: &MintQuote) -> Result<(), String> {
+        self.0
+            .db
+            .deposit_records()
+            .upsert(&DepositRecord {
+                quote_id: DepositQuoteId(quote.id.clone()),
+                mint_url: quote.mint_url.to_string(),
+                created_at: unix_now(),
+                seen_sat: 0,
+                confirmations: None,
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn deposit_record(&self, quote_id: &str) -> Option<DepositRecord> {
+        self.0
+            .db
+            .deposit_records()
+            .get(DepositQuoteId(quote_id.to_owned()))
+            .ok()
+            .flatten()
+    }
+
+    /// A deposit as its screen shows it, by its quote, after asking the mint about it and, for
+    /// an onchain one, looking at what the chain shows of its address. Once its ecash is in the
+    /// wallet it is a transaction like any other.
+    pub async fn deposit(&self, quote_id: &str) -> Result<DepositLookup, String> {
+        let (engine, quote_id) = (self.clone(), quote_id.to_owned());
+        self.run(async move {
+            let stored = || async {
+                WalletDatabase::get_mint_quote(&engine.0.store, &quote_id)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            let Some(quote) = stored().await? else {
+                return engine
+                    .deposit_transaction(&quote_id)
+                    .await?
+                    .map(DepositLookup::Received)
+                    .ok_or_else(|| "this deposit is gone".to_owned());
+            };
+            let url = quote.mint_url.to_string().trim_end_matches('/').to_owned();
+            let error = match engine.settle_deposit(&url, &quote_id).await {
+                Ok(DepositState::Received(_)) => {
+                    if let Some(id) = engine.deposit_transaction(&quote_id).await? {
+                        return Ok(DepositLookup::Received(id));
+                    }
+                    None
+                }
+                Ok(DepositState::Waiting) if is_onchain(&quote) => {
+                    engine.watch_chain(&quote).await.err()
+                }
+                Ok(_) => None,
+                Err(error) => Some(error),
+            };
+            let quote = stored().await?.unwrap_or(quote);
+            let record = engine.deposit_record(&quote_id);
+            let onchain = is_onchain(&quote);
+            Ok(DepositLookup::Open(DepositView {
+                status: deposit_status(&quote, record.as_ref()),
+                mint_name: host_of(&url),
+                confirmations_needed: match onchain {
+                    true => engine.confirmations_needed(&url).await,
+                    false => None,
+                },
+                amount_sat: quote.amount.map(u64::from),
+                created_at: record.map_or(quote.updated_at, |r| r.created_at),
+                expiry: quote.expiry,
+                request: quote.request,
+                quote_id: quote.id,
+                onchain,
+                error,
+            }))
+        })
+        .await
+    }
+
+    /// The id of the newest transaction that took ecash for the deposit `quote_id`.
+    async fn deposit_transaction(&self, quote_id: &str) -> Result<Option<String>, String> {
+        Ok(self
+            .0
+            .store
+            .list_transactions(None, Some(TransactionDirection::Incoming), None)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|t| t.quote_id.as_deref() == Some(quote_id))
+            .map(|t| t.id().to_string()))
+    }
+
+    /// How many confirmations the mint at `url` waits for before an onchain deposit is ecash.
+    async fn confirmations_needed(&self, url: &str) -> Option<u32> {
+        let info = WalletDatabase::get_mint(&self.0.store, MintUrl::from_str(url).ok()?)
+            .await
+            .ok()??;
+        let settings = info.nuts.nut04.get_settings(
+            &CurrencyUnit::Sat,
+            &PaymentMethod::Known(KnownMethod::Onchain),
+        )?;
+        match settings.options? {
+            MintMethodOptions::Onchain { confirmations } => Some(confirmations),
+            _ => None,
+        }
+    }
+
+    /// Look at what the chain shows of the address of an onchain deposit, before its mint sees
+    /// it confirmed, keeping it in its record. Tells the screens when it changed.
+    async fn watch_chain(&self, quote: &MintQuote) -> Result<(), String> {
+        let seen = chain::address(&quote.request).await?;
+        let mut record = self.deposit_record(&quote.id).unwrap_or(DepositRecord {
+            quote_id: DepositQuoteId(quote.id.clone()),
+            mint_url: quote.mint_url.to_string(),
+            created_at: quote.updated_at,
+            seen_sat: 0,
+            confirmations: None,
+        });
+        let (seen_sat, confirmations) = seen.map_or((0, None), |s| (s.sats, Some(s.confirmations)));
+        if (record.seen_sat, record.confirmations) == (seen_sat, confirmations) {
+            return Ok(());
+        }
+        record.seen_sat = seen_sat;
+        record.confirmations = confirmations;
+        self.0
+            .db
+            .deposit_records()
+            .upsert(&record)
+            .map_err(|e| e.to_string())?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Forget a deposit's quote, and what the wallet kept of it.
+    async fn forget_deposit(&self, quote_id: &str) {
+        let _ = WalletDatabase::remove_mint_quote(&self.0.store, quote_id).await;
+        let id = DepositQuoteId(quote_id.to_owned());
+        if self
+            .0
+            .db
+            .deposit_records()
+            .contains(id.clone())
+            .unwrap_or(false)
+        {
+            let _ = self.0.db.deposit_records().delete(id);
+        }
+    }
+
+    /// Ask the mint where a deposit is, taking its ecash if it was paid, for the tests.
+    #[cfg(test)]
     pub async fn check_deposit(&self, url: &str, quote_id: &str) -> Result<DepositState, String> {
         let (engine, url, quote_id) = (self.clone(), url.to_owned(), quote_id.to_owned());
         self.run(async move { engine.settle_deposit(&url, &quote_id).await })
             .await
     }
 
-    /// [`Engine::check_deposit`], one at a time for each quote so that it is minted once.
+    /// Ask the mint where a deposit is, taking its ecash if it was paid, one at a time for each
+    /// quote so that it is minted once. The screen showing it asks every few seconds, see
+    /// [`Engine::deposit`]; every deposit is also asked about each minute while the app is open,
+    /// see [`Engine::sweep_deposits`].
+    ///
+    /// Asked one at a time rather than with cdk's subscription: mints without websocket
+    /// notifications for a quote's method get polled every 2 seconds by it, which runs into
+    /// their rate limits.
     async fn settle_deposit(&self, url: &str, quote_id: &str) -> Result<DepositState, String> {
         let lock = self
             .0
@@ -303,82 +462,14 @@ impl Engine {
                 proofs.iter().map(|p| u64::from(p.amount)).sum(),
             ));
         }
-        let issued = match quote.state {
-            MintQuoteState::Issued => quote.amount.unwrap_or(quote.amount_issued),
-            _ => quote.amount_issued,
-        };
-        if issued > Amount::ZERO {
-            return Ok(DepositState::Received(u64::from(issued)));
+        let issued = issued(&quote);
+        if issued > 0 {
+            return Ok(DepositState::Received(issued));
         }
-        if quote.expiry != 0 && quote.expiry < super::store::unix_now() {
+        if quote.expiry != 0 && quote.expiry < unix_now() {
             return Ok(DepositState::Expired);
         }
         Ok(DepositState::Waiting)
-    }
-
-    /// The Lightning deposits at the mint at `url` still waiting to be paid, after asking the
-    /// mint about each again: newest first.
-    pub async fn pending_deposits(&self, url: &str) -> Result<Vec<Deposit>, String> {
-        let (engine, url) = (self.clone(), url.to_owned());
-        self.run(async move {
-            Ok(engine
-                .waiting_quotes(&url, PaymentMethod::BOLT11)
-                .await?
-                .into_iter()
-                .map(|q| Deposit {
-                    amount_sat: q.amount.map_or(0, u64::from),
-                    quote_id: q.id,
-                    invoice: q.request,
-                    expiry: q.expiry,
-                })
-                .collect())
-        })
-        .await
-    }
-
-    /// The onchain deposits at the mint at `url` still waiting for bitcoin, after asking the mint
-    /// about each again: newest first.
-    pub async fn pending_onchain_deposits(&self, url: &str) -> Result<Vec<OnchainDeposit>, String> {
-        let (engine, url) = (self.clone(), url.to_owned());
-        self.run(async move {
-            Ok(engine
-                .waiting_quotes(&url, PaymentMethod::Known(KnownMethod::Onchain))
-                .await?
-                .into_iter()
-                .map(|q| OnchainDeposit {
-                    quote_id: q.id,
-                    address: q.request,
-                    expiry: q.expiry,
-                })
-                .collect())
-        })
-        .await
-    }
-
-    async fn waiting_quotes(
-        &self,
-        url: &str,
-        method: PaymentMethod,
-    ) -> Result<Vec<MintQuote>, String> {
-        let mint_url = MintUrl::from_str(url).map_err(|e| e.to_string())?;
-        let mut quotes: Vec<MintQuote> = WalletDatabase::get_mint_quotes(&self.0.store)
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|q| q.mint_url == mint_url && q.payment_method == method && waiting(q))
-            .collect();
-        quotes.sort_by_key(|q| std::cmp::Reverse(q.expiry));
-        let mut still = Vec::new();
-        for quote in quotes {
-            // One the mint did not answer about is kept, to be asked about again.
-            if !matches!(
-                self.settle_deposit(url, &quote.id).await,
-                Ok(DepositState::Received(_) | DepositState::Expired)
-            ) {
-                still.push(quote);
-            }
-        }
-        Ok(still)
     }
 
     /// What it would cost to pay a Lightning invoice out of the mint.
@@ -399,29 +490,96 @@ impl Engine {
         .await
     }
 
-    /// Pay the invoice of a [`Withdrawal`]. Returns the fee that was paid.
-    pub async fn confirm_withdrawal(&self, url: &str, quote_id: &str) -> Result<u64, String> {
+    /// Pay the invoice of a [`Withdrawal`]. Returns the id of its transaction, which is pending
+    /// until the mint says the payment went through, see [`Engine::finalize_withdrawals`].
+    pub async fn confirm_withdrawal(&self, url: &str, quote_id: &str) -> Result<String, String> {
         let (engine, url, quote_id) = (self.clone(), url.to_owned(), quote_id.to_owned());
-        self.run(async move {
-            let wallet = engine.wallet(&url)?;
-            let prepared = wallet
-                .prepare_melt(&quote_id, Default::default())
-                .await
-                .map_err(|e| e.to_string())?;
-            let finalized = prepared.confirm().await.map_err(|e| e.to_string())?;
-            Ok(u64::from(finalized.fee_paid()))
-        })
-        .await
+        self.run(async move { engine.melt(&url, &quote_id).await })
+            .await
     }
 
-    /// Ask the mints about the deposits waiting to be paid, taking the ecash of those that were.
-    /// With `prune`, at startup, every deposit there is gets asked about, so those paid while the
-    /// app was closed are taken, and the quotes that can make no more ecash are forgotten.
+    /// Pay the quote `quote_id` out of the mint, without waiting for the payment to settle.
+    /// Returns the id of its transaction.
+    async fn melt(&self, url: &str, quote_id: &str) -> Result<String, String> {
+        let wallet = self.wallet(url)?;
+        let prepared = wallet
+            .prepare_melt(quote_id, Default::default())
+            .await
+            .map_err(|e| e.to_string())?;
+        let id = TransactionId::from_saga_id(prepared.operation_id()).to_string();
+        prepared
+            .confirm_prefer_async()
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    /// Forget the withdrawal quotes that expired unused: each fee level offered for an onchain
+    /// withdrawal is one, and only the one paid with is used.
+    pub(crate) async fn forget_lapsed_withdrawals(&self) {
+        let quotes = WalletDatabase::get_melt_quotes(&self.0.store)
+            .await
+            .unwrap_or_default();
+        for quote in quotes {
+            if quote.state == MeltQuoteState::Unpaid
+                && quote.used_by_operation.is_none()
+                && quote.expiry != 0
+                && quote.expiry < unix_now()
+            {
+                let _ = WalletDatabase::remove_melt_quote(&self.0.store, &quote.id).await;
+            }
+        }
+    }
+
+    /// Ask the mints about the withdrawals still under way, settling those that are done.
+    pub(crate) async fn finalize_withdrawals(&self) {
+        let Ok(txs) = self
+            .0
+            .store
+            .list_transactions(None, Some(TransactionDirection::Outgoing), None)
+            .await
+        else {
+            return;
+        };
+        let urls: HashSet<String> = txs
+            .iter()
+            .filter(|t| t.status == TransactionStatus::Pending && t.quote_id.is_some())
+            .map(|t| t.mint_url.to_string().trim_end_matches('/').to_owned())
+            .collect();
+        for url in urls {
+            let Ok(wallet) = self.wallet(&url) else {
+                continue;
+            };
+            match wallet.finalize_pending_melts().await {
+                Ok(done) if !done.is_empty() => self.changed(),
+                Ok(_) => {}
+                Err(error) => tracing::warn!("finalizing withdrawals at {url}: {error}"),
+            }
+        }
+    }
+
+    /// Ask the mints about the deposits waiting to be paid, taking the ecash of those that were,
+    /// and look at the chain for the onchain ones. An invoice that was paid or expired is asked
+    /// about once more, then forgotten. With `prune`, at startup, every deposit there is gets
+    /// asked about, so those paid while the app was closed are taken, and the onchain quotes
+    /// that can make no more ecash are forgotten too.
     pub(crate) async fn sweep_deposits(&self, prune: bool) {
         let quotes = WalletDatabase::get_mint_quotes(&self.0.store)
             .await
             .unwrap_or_default();
-        for quote in quotes.into_iter().filter(|q| prune || waiting(q)) {
+        if prune {
+            let ids: HashSet<&str> = quotes.iter().map(|q| q.id.as_str()).collect();
+            for record in self.0.db.deposit_records().all().unwrap_or_default() {
+                if !ids.contains(record.quote_id.0.as_str()) {
+                    let _ = self.0.db.deposit_records().delete(record.quote_id);
+                }
+            }
+        }
+        let lightning = |q: &MintQuote| q.payment_method == PaymentMethod::BOLT11;
+        for quote in quotes
+            .into_iter()
+            .filter(|q| prune || waiting(q) || lightning(q))
+        {
             let url = quote.mint_url.to_string();
             let url = url.trim_end_matches('/');
             // On no answer the quote is asked about again the next time.
@@ -432,15 +590,21 @@ impl Engine {
                     continue;
                 }
             };
-            if !prune || state == DepositState::Waiting {
+            if state == DepositState::Waiting {
+                if is_onchain(&quote)
+                    && let Err(error) = self.watch_chain(&quote).await
+                {
+                    tracing::warn!("looking for deposit {} on chain: {error}", quote.id);
+                }
                 continue;
             }
             // An invoice is paid once, and not after it expires; an address can still be paid
             // after, so it is kept a week longer.
-            let forget = quote.payment_method == PaymentMethod::BOLT11
-                || (quote.expiry != 0 && quote.expiry + 7 * 24 * 3600 < super::store::unix_now());
+            let forget = lightning(&quote)
+                || (prune && quote.expiry != 0 && quote.expiry + 7 * 24 * 3600 < unix_now());
             if forget {
-                let _ = WalletDatabase::remove_mint_quote(&self.0.store, &quote.id).await;
+                self.forget_deposit(&quote.id).await;
+                self.changed();
             }
         }
     }
@@ -455,6 +619,7 @@ impl Engine {
                 .mint_quote(PaymentMethod::Known(KnownMethod::Onchain), None, None, None)
                 .await
                 .map_err(|e| e.to_string())?;
+            engine.record_deposit(&quote)?;
             Ok(OnchainDeposit {
                 quote_id: quote.id,
                 address: quote.request,
@@ -493,33 +658,22 @@ impl Engine {
         .await
     }
 
-    /// Pay to the address with the fee level of `option`. Returns the fee that was paid, or none
-    /// if the payment was sent but is not settled yet.
+    /// Pay to the address with the fee level of `option`. Returns the id of its transaction,
+    /// which is pending until the mint says it broadcast it.
     pub async fn confirm_onchain_withdrawal(
         &self,
         url: &str,
         option: &OnchainOption,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<String, String> {
         let (engine, url, quote) = (self.clone(), url.to_owned(), option.quote.clone());
         self.run(async move {
-            let wallet = engine.wallet(&url)?;
             let quote_id = quote.id.clone();
-            wallet
+            engine
+                .wallet(&url)?
                 .select_onchain_melt_quote(quote)
                 .await
                 .map_err(|e| e.to_string())?;
-            let prepared = wallet
-                .prepare_melt(&quote_id, Default::default())
-                .await
-                .map_err(|e| e.to_string())?;
-            match prepared
-                .confirm_prefer_async()
-                .await
-                .map_err(|e| e.to_string())?
-            {
-                MeltOutcome::Paid(finalized) => Ok(Some(u64::from(finalized.fee_paid()))),
-                MeltOutcome::Pending(_) => Ok(None),
-            }
+            engine.melt(&url, &quote_id).await
         })
         .await
     }
@@ -621,10 +775,79 @@ pub enum DepositState {
 }
 
 /// Whether a quote may still be paid, as the wallet last knew of it.
-fn waiting(quote: &MintQuote) -> bool {
+pub(crate) fn waiting(quote: &MintQuote) -> bool {
     quote.state != MintQuoteState::Issued
         && quote.amount_issued == Amount::ZERO
-        && (quote.expiry == 0 || quote.expiry >= super::store::unix_now())
+        && (quote.expiry == 0 || quote.expiry >= unix_now())
+}
+
+pub(crate) fn is_onchain(quote: &MintQuote) -> bool {
+    quote.payment_method == PaymentMethod::Known(KnownMethod::Onchain)
+}
+
+/// The sats a quote made into ecash, as the wallet last knew of it.
+fn issued(quote: &MintQuote) -> u64 {
+    u64::from(match quote.state {
+        MintQuoteState::Issued => quote.amount.unwrap_or(quote.amount_issued),
+        _ => quote.amount_issued,
+    })
+}
+
+/// Where a deposit not yet taken is, from its quote and what the chain last showed of it.
+pub(crate) fn deposit_status(quote: &MintQuote, record: Option<&DepositRecord>) -> DepositStatus {
+    match record.and_then(|r| r.confirmations.map(|c| (r.seen_sat, c))) {
+        Some((sats, confirmations)) => DepositStatus::OnChain {
+            sats,
+            confirmations,
+        },
+        None if waiting(quote) => DepositStatus::Unpaid,
+        None => DepositStatus::Expired,
+    }
+}
+
+/// A deposit, or where it went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DepositLookup {
+    /// Not received yet.
+    Open(DepositView),
+    /// Received: the id of the transaction that took its ecash.
+    Received(String),
+}
+
+/// A deposit not received yet, for its screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DepositView {
+    pub quote_id: String,
+    /// The host of the mint.
+    pub mint_name: String,
+    pub onchain: bool,
+    /// The Lightning invoice or the bitcoin address to pay.
+    pub request: String,
+    /// What the invoice asks for; none for an address.
+    pub amount_sat: Option<u64>,
+    pub created_at: u64,
+    /// Zero if it does not expire.
+    pub expiry: u64,
+    /// The confirmations the mint waits for before an onchain deposit is ecash, if it says.
+    pub confirmations_needed: Option<u32>,
+    pub status: DepositStatus,
+    /// Why the mint or the chain could not be asked about it just now.
+    pub error: Option<String>,
+}
+
+/// Where a deposit not received yet is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepositStatus {
+    /// Nothing was paid yet.
+    Unpaid,
+    /// Bitcoin was sent to the address, and the mint waits for it to confirm.
+    OnChain {
+        sats: u64,
+        /// Zero while in the mempool.
+        confirmations: u32,
+    },
+    /// It can no longer be paid, and never was.
+    Expired,
 }
 
 /// A deposit waiting for bitcoin to arrive at its address.

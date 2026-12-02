@@ -38,6 +38,8 @@ uuid = { version = "1", features = ["v4"] }
 lowercase-hex = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tracing = "0.1"
+# The HTTP client cdk already talks to mints with, for the block explorer.
+bitreq = { version = "0.3.4", default-features = false, features = ["async", "async-https-rustls"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 env_logger = "0.11"

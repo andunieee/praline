@@ -2,9 +2,9 @@ use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
-    engine::{TxDetail, TxKind, TxStatus},
+    engine::{TxDetail, TxKind, TxStatus, deposit_quote},
     fmt,
-    screens::{LockedProofs, ProofAmounts},
+    screens::{LockedProofs, PendingDeposit, ProofAmounts},
     state::{FlowRequest, PendingFlow, SelectedTx},
     ui::*,
 };
@@ -18,7 +18,13 @@ impl Component for TransactionScreen {
         // The detail's hooks live in a component of their own, so none are skipped while nothing
         // is selected.
         match use_consume::<SelectedTx>().0.read().clone() {
-            Some(id) => TransactionDetail { id }.into_element(),
+            Some(id) => match deposit_quote(&id) {
+                Some(quote) => PendingDeposit {
+                    quote_id: quote.to_owned(),
+                }
+                .into_element(),
+                None => TransactionDetail { id }.into_element(),
+            },
             None => rect()
                 .expanded()
                 .child(page_header("Transaction", true))
@@ -36,22 +42,48 @@ impl Component for TransactionDetail {
     fn render(&self) -> impl IntoElement {
         let id = self.id.clone();
         let engine = use_engine();
-        let refresh = use_refresh();
         let pending_flow = use_consume::<PendingFlow>().0;
 
-        let detail = use_future({
-            let (engine, id) = (engine.clone(), id.clone());
-            move || {
-                let _ = refresh();
+        // Asked about again while under way.
+        let detail = use_live(
+            {
                 let (engine, id) = (engine.clone(), id.clone());
-                async move { engine.transaction(&id).await }
-            }
-        });
+                move || {
+                    let (engine, id) = (engine.clone(), id.clone());
+                    async move { engine.transaction(&id).await }
+                }
+            },
+            |d| d.view.status == TxStatus::Pending,
+        );
+        // What the chain shows of a bitcoin withdrawal, until it is well confirmed.
+        let broadcast = move || matches!(&*detail.read(), Some(Ok(d)) if broadcast(d));
+        let confirmations = use_live(
+            {
+                let (engine, id) = (engine.clone(), id.clone());
+                move || {
+                    let (engine, id, asked) = (engine.clone(), id.clone(), broadcast());
+                    // None while there is nothing to ask the chain about.
+                    async move {
+                        match asked {
+                            true => engine.confirmations(&id).await.map(Some),
+                            false => Ok(None),
+                        }
+                    }
+                }
+            },
+            |c| c.is_some_and(|c| c.is_none_or(|c| c < 6)),
+        );
 
-        let body: Element = match &*detail.state().read() {
-            FutureState::Fulfilled(Ok(detail)) => details(detail, pending_flow).into_element(),
-            FutureState::Fulfilled(Err(error)) => notice(error.clone(), NEGATIVE).into_element(),
-            _ => loading().into_element(),
+        let body: Element = match &*detail.read() {
+            Some(Ok(detail)) => {
+                let confirmations = match &*confirmations.read() {
+                    Some(Ok(c)) => *c,
+                    _ => None,
+                };
+                details(detail, confirmations, pending_flow).into_element()
+            }
+            Some(Err(error)) => notice(error.clone(), NEGATIVE).into_element(),
+            None => loading().into_element(),
         };
 
         ScrollView::new()
@@ -68,8 +100,18 @@ impl Component for TransactionDetail {
     }
 }
 
+/// Whether `detail` is a bitcoin withdrawal the mint broadcast.
+fn broadcast(detail: &TxDetail) -> bool {
+    detail.onchain && !detail.view.kind.incoming() && detail.payment_proof.is_some()
+}
+
+/// `confirmations` are those of a bitcoin withdrawal's transaction, if the chain was asked;
 /// `pending_flow` takes the order the payment was made in, to reopen it.
-fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> Rect {
+fn details(
+    detail: &TxDetail,
+    confirmations: Option<Option<u32>>,
+    mut pending_flow: State<Option<FlowRequest>>,
+) -> Rect {
     let colors = palette();
     let tx = &detail.view;
     let amount_color = match tx.status {
@@ -97,7 +139,23 @@ fn details(detail: &TxDetail, mut pending_flow: State<Option<FlowRequest>>) -> R
         kv_row("When", fmt::relative_and_when(tx.at)),
     ];
     if tx.fee_sat > 0 || !tx.kind.incoming() {
-        rows.push(kv_row("Fee", fmt::sats(tx.fee_sat)));
+        rows.push(kv_row(
+            match tx.status {
+                TxStatus::Pending => "Fee, at most",
+                _ => "Fee",
+            },
+            fmt::sats(tx.fee_sat),
+        ));
+    }
+    if let Some(confirmations) = confirmations {
+        rows.push(kv_row(
+            "Confirmations",
+            match confirmations {
+                None => "Not seen yet".to_owned(),
+                Some(0) => "In the mempool".to_owned(),
+                Some(n) => n.to_string(),
+            },
+        ));
     }
     if let Some(peer) = &detail.peer {
         rows.push(kv_row(

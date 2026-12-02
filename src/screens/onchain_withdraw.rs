@@ -1,10 +1,11 @@
-use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use freya::{clipboard::Clipboard, prelude::*};
 
 use crate::{
     engine::OnchainOption,
     fmt,
     scan::{VIEWFINDER, Viewfinder},
-    screens::use_selected_mint,
+    screens::{show_transaction, use_selected_mint},
+    state::SelectedTx,
     ui::*,
 };
 
@@ -14,7 +15,6 @@ const PRESETS: &[u64] = &[10_000, 50_000, 100_000, 500_000];
 enum Stage {
     Details,
     Options(Vec<OnchainOption>),
-    Done(Option<u64>),
     Failed(String),
 }
 
@@ -34,6 +34,7 @@ impl Component for OnchainWithdrawScreen {
         let mut chosen = use_state(|| 0usize);
         let mut stage = use_state(|| Stage::Details);
         let mut busy = use_state(|| false);
+        let selected_tx = use_consume::<SelectedTx>().0;
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
@@ -190,14 +191,13 @@ impl Component for OnchainWithdrawScreen {
                                 busy.set(true);
                                 let (engine, url) = (engine.clone(), url.clone());
                                 spawn(async move {
-                                    match engine.confirm_onchain_withdrawal(&url, &option).await {
-                                        Ok(fee) => {
-                                            bump(refresh);
-                                            stage.set(Stage::Done(fee));
-                                        }
+                                    let sent =
+                                        engine.confirm_onchain_withdrawal(&url, &option).await;
+                                    busy.set(false);
+                                    match sent {
+                                        Ok(id) => show_transaction(id, selected_tx, refresh),
                                         Err(e) => stage.set(Stage::Failed(e)),
                                     }
-                                    busy.set(false);
                                 });
                             }),
                     )
@@ -208,26 +208,6 @@ impl Component for OnchainWithdrawScreen {
                     )
                     .into_element()
             }
-            Stage::Done(fee) => rect()
-                .width(Size::fill())
-                .padding((24., 0.))
-                .spacing(14.)
-                .center()
-                .child(icon_badge(lucide::check(), 72., Color::WHITE, POSITIVE))
-                .child(
-                    label()
-                        .font_size(24.)
-                        .font_weight(FontWeight::BOLD)
-                        .text(if fee.is_some() { "Sent" } else { "Sending" }),
-                )
-                .child(label().color(colors.text_secondary).text(match fee {
-                    Some(fee) => format!("Network fee: {}", fmt::sats(fee)),
-                    None => "The mint is broadcasting the transaction.".to_owned(),
-                }))
-                .child(wide_button("Done").filled().on_press(|_| {
-                    RouterContext::get().go_back();
-                }))
-                .into_element(),
             Stage::Failed(error) => rect()
                 .width(Size::fill())
                 .spacing(12.)

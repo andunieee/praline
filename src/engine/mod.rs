@@ -5,6 +5,7 @@
 //! runtime (cdk, iroh and reqwest need one) through [`Engine::run`].
 
 mod cassis;
+mod chain;
 mod htlc;
 mod invoice;
 mod mints;
@@ -25,10 +26,12 @@ use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
-pub use mints::{Deposit, DepositState, MintSummary, OnchainDeposit, OnchainOption, Withdrawal};
+pub use mints::{
+    DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, Withdrawal,
+};
 pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
-pub use transactions::{TxDetail, TxKind, TxStatus, TxView};
+pub use transactions::{TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
 
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]
@@ -190,7 +193,7 @@ impl Engine {
     }
 
     /// Housekeeping that goes on while the app is open: Cassis payments settling, paid deposits
-    /// being claimed.
+    /// being claimed, withdrawals under way settling.
     fn spawn_upkeep(&self) {
         let engine = self.clone();
         self.0.runtime.spawn(async move {
@@ -203,9 +206,12 @@ impl Engine {
         self.0.runtime.spawn(async move {
             engine.discard_failed_receives().await;
             engine.sweep_deposits(true).await;
+            engine.forget_lapsed_withdrawals().await;
+            engine.finalize_withdrawals().await;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 engine.sweep_deposits(false).await;
+                engine.finalize_withdrawals().await;
             }
         });
     }
@@ -246,7 +252,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{mints::DepositState, *};
 
     /// Against a public test mint, which pays its own invoices. Run with
     /// `cargo test --lib -- --ignored --nocapture engine_smoke`.

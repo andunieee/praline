@@ -84,6 +84,24 @@ pub mod schema {
         pub last_opened: u64,
     }
 
+    /// A deposit the wallet asked a mint for, beside cdk's quote for what cdk does not keep:
+    /// when it was asked for, and what the chain last showed of an onchain one. Forgotten with
+    /// the quote.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct DepositRecord {
+        /// The id of the mint quote.
+        #[id(String)]
+        pub quote_id: DepositQuoteId,
+        pub mint_url: String,
+        pub created_at: u64,
+        /// Sats sent to the address, in the mempool or confirmed.
+        pub seen_sat: u64,
+        /// Those of the least confirmed transaction that paid the address: zero while one is
+        /// in the mempool, none while nothing was seen.
+        pub confirmations: Option<u32>,
+    }
+
     /// A row of cdk's wallet database: `data` is the JSON of a cdk type.
     #[entity]
     #[derive(Clone, Debug, PartialEq)]
