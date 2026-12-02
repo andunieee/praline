@@ -160,6 +160,19 @@ impl Engine {
             .clone()
     }
 
+    /// The endpoint order flows to `server` (an iroh id) go out from: the one the node talks to
+    /// it from, with the key it derives for that server.
+    pub fn peer_endpoint(&self, server: &str) -> freya_cop::EndpointFuture {
+        let node = self.0.node.clone();
+        let server = server.to_string();
+        Box::pin(async move {
+            let peer = server
+                .parse::<iroh::PublicKey>()
+                .map_err(|e| format!("endpoint id: {e}"))?;
+            Ok(node.peer_endpoint(&peer).await?.endpoint().clone())
+        })
+    }
+
     /// The runtime, for what needs one of its own (the order flows).
     pub fn handle(&self) -> tokio::runtime::Handle {
         self.0.runtime.handle().clone()
@@ -334,12 +347,9 @@ mod tests {
                 .run_blocking(payee.receive_link(&payee_mint, amount, Some("A test".into())))
                 .expect("link");
             println!("link {}", link.uri);
-            let mut session = CopSession::open(
-                &payer.handle(),
-                CopUri::parse(&link.uri).unwrap(),
-                None,
-                None,
-            );
+            let uri = CopUri::parse(&link.uri).unwrap();
+            let endpoint = payer.peer_endpoint(&uri.endpoint);
+            let mut session = CopSession::open_from(&payer.handle(), uri, None, endpoint);
             let incoming = session.incoming();
             let offer = 'wait: {
                 for _ in 0..120 {
@@ -421,7 +431,8 @@ mod tests {
             .unwrap();
         wait_for_deposit(&engine, &mint.url, &deposit.quote_id);
 
-        let mut session = CopSession::open(&engine.handle(), uri, None, None);
+        let endpoint = engine.peer_endpoint(&uri.endpoint);
+        let mut session = CopSession::open_from(&engine.handle(), uri, None, endpoint);
         let incoming = session.incoming();
         let mut events = Vec::new();
         let pump = |session: &mut CopSession,

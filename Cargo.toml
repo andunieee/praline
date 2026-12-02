@@ -23,9 +23,9 @@ freya-hypereffect = "0.2.3"
 freya-cop = "0.3.0"
 iroh = "1.0.3"
 hypereffect = "0.7.0"
-cassis-core = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0", features = ["cashu"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0", default-features = false, features = ["cashu"] }
+cassis-core = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130" }
+cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", features = ["cashu"] }
+cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", default-features = false, features = ["cashu"] }
 cdk = { git = "https://github.com/cashubtc/cdk", rev = "e133ed83e095f7d490478c2330bb1cf0e1617efa", default-features = false, features = ["wallet"] }
 orangedb = "0.3.0"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
@@ -59,3 +59,8 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "praline"
 path = "src/main.rs"
+
+# freya-cop from the local checkout, which dials from the node's per-peer endpoints, until it is
+# released.
+[patch.crates-io]
+freya-cop = { path = "../freya-cop" }

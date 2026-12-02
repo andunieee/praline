@@ -43,8 +43,9 @@ impl Component for OrderScreen {
             let engine = engine.clone();
             move || {
                 let request = pending.write().take()?;
+                let endpoint = engine.peer_endpoint(&request.uri.endpoint);
                 let session =
-                    CopSession::open(&engine.handle(), request.uri, request.session, None);
+                    CopSession::open_from(&engine.handle(), request.uri, request.session, endpoint);
                 remember(&engine, &session);
                 Some(Rc::new(RefCell::new(session)))
             }

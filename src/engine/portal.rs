@@ -1,5 +1,6 @@
-//! The wallet's own payment portal: a Cassis Order Protocol server on its own iroh endpoint, served
-//! while the app runs, that payers reach through the `cop://` links the receive screen shows.
+//! The wallet's own payment portal: a Cassis Order Protocol server on the node's receiver endpoint,
+//! served while the app runs, that payers reach through the `cop://` links the receive screen
+//! shows.
 //!
 //! A link says all there is to know of what it asks for, in its parameters, so the portal keeps no
 //! record of the links it made and a printed one keeps working:
@@ -29,8 +30,8 @@ use hypereffect::{
     vtree::{self, button, column, input, notice, text},
 };
 use iroh::{
-    Endpoint, SecretKey,
-    endpoint::{RecvStream, SendStream, presets},
+    Endpoint,
+    endpoint::{Connection, RecvStream, SendStream},
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -85,29 +86,23 @@ fn amount_of(value: Option<&hypereffect::Value>) -> Option<u64> {
 }
 
 impl Engine {
-    /// The portal's endpoint, bound and served the first time it is asked for.
+    /// The portal's endpoint, the node's receiver endpoint, served the first time it is asked
+    /// for.
     async fn portal(&self) -> Result<&Endpoint, String> {
         self.0
             .portal
             .get_or_try_init(|| async {
-                let secret = self
-                    .0
-                    .home
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .keys
-                    .order_endpoint_secret();
-                let endpoint = Endpoint::builder(presets::N0)
-                    .secret_key(SecretKey::from(secret))
-                    .alpns(vec![ALPN.to_vec()])
-                    .bind()
-                    .await
-                    .map_err(|e| format!("bind the portal's endpoint: {e}"))?;
+                let transport = self.0.node.transport();
+                let engine = self.clone();
+                transport.accept(
+                    ALPN,
+                    std::sync::Arc::new(move |connection| {
+                        tokio::spawn(engine.clone().serve_portal(connection));
+                    }),
+                );
+                let endpoint = transport.endpoint().clone();
                 // Long enough to learn the relay the links name.
                 let _ = tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await;
-                self.0
-                    .runtime
-                    .spawn(self.clone().serve_portal(endpoint.clone()));
                 Ok(endpoint)
             })
             .await
@@ -120,29 +115,20 @@ impl Engine {
         }
     }
 
-    async fn serve_portal(self, endpoint: Endpoint) {
-        while let Some(incoming) = endpoint.accept().await {
-            let engine = self.clone();
-            tokio::spawn(async move {
-                let connection = match incoming.await {
-                    Ok(connection) => connection,
-                    Err(error) => return tracing::warn!("portal connection failed: {error}"),
-                };
-                let Ok((send, recv)) = connection.accept_bi().await else {
-                    return;
-                };
-                let mut flow = PortalFlow {
-                    engine,
-                    send,
-                    page: None,
-                    watcher: None,
-                };
-                if let Err(error) = flow.run(recv).await {
-                    tracing::warn!("portal flow ended: {error}");
-                }
-                connection.close(0u32.into(), b"done");
-            });
+    async fn serve_portal(self, connection: Connection) {
+        let Ok((send, recv)) = connection.accept_bi().await else {
+            return;
+        };
+        let mut flow = PortalFlow {
+            engine: self,
+            send,
+            page: None,
+            watcher: None,
+        };
+        if let Err(error) = flow.run(recv).await {
+            tracing::warn!("portal flow ended: {error}");
         }
+        connection.close(0u32.into(), b"done");
     }
 
     /// A link to the portal asking for `amount_sat` (or for what the payer chooses, if `None`)
