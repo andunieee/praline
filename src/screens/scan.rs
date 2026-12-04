@@ -1,10 +1,12 @@
 use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use freya_cop::CopUri;
 
 use crate::{
     app::Route,
+    engine::store::Contact,
     scan::{VIEWFINDER, Viewfinder},
     screens::{PayCard, PendingToken, RedeemCard, Sheet, message_card, sheet_card},
-    state::{FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
+    state::{AddingContact, FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
     ui::*,
 };
 
@@ -59,6 +61,8 @@ impl Component for ScanScreen {
         let mut message = use_state(|| None::<Result<String, String>>);
         let mut sheet = use_state(|| None::<Sheet>);
         let mut redeem = use_state(|| None::<PendingToken>);
+        let refresh = use_refresh();
+        let mut adding_contact = use_consume::<AddingContact>().0;
 
         let open = {
             let engine = engine.clone();
@@ -187,6 +191,164 @@ impl Component for ScanScreen {
             });
         }
 
+        let contacts = use_future({
+            let engine = engine.clone();
+            move || {
+                let _ = refresh();
+                let engine = engine.clone();
+                async move { engine.contacts() }
+            }
+        });
+        // Those kept first, each the last opened first.
+        let mut known = match &*contacts.state().read() {
+            FutureState::Fulfilled(Ok(all)) => all.clone(),
+            _ => Vec::new(),
+        };
+        known.sort_by_key(|c| !c.saved);
+
+        let mut open_contact = move |contact: &Contact| match CopUri::parse(&contact.uri.0) {
+            Ok(uri) => {
+                pending_flow.set(Some(FlowRequest { uri, session: None }));
+                input.set(String::new());
+                let _ = RouterContext::get().push(Route::Order);
+            }
+            Err(e) => message.set(Some(Err(e.to_string()))),
+        };
+        let press_contact = move |contact: &Contact| {
+            let contact = contact.clone();
+            move |_| open_contact(&contact)
+        };
+
+        let query = input.read().trim().to_owned();
+        let found: Vec<Contact> = if query.is_empty() {
+            Vec::new()
+        } else {
+            known
+                .iter()
+                .filter(|c| c.matches(&query))
+                .take(FOUND)
+                .cloned()
+                .collect()
+        };
+        let address = looks_like_address(&query);
+
+        let submit = {
+            let mut open = open.clone();
+            let found = found.clone();
+            move |text: String| match &found[..] {
+                // A name that finds one contact opens it, anything else is opened as it is.
+                [only] if !looks_like_address(text.trim()) => open_contact(only),
+                _ => open(text, false),
+            }
+        };
+
+        let colors = palette();
+        let paste = rect()
+            .padding(6.)
+            .corner_radius(99.)
+            .cursor(CursorIcon::Pointer)
+            .on_press(move |e: Event<PressEventData>| {
+                e.stop_propagation();
+                spawn(async move {
+                    if let Ok(text) = Clipboard::get_text().await {
+                        input.set(text.trim().to_owned());
+                    }
+                });
+            })
+            .child(icon(lucide::clipboard_paste(), 18., colors.text_secondary));
+        let field = Input::new(input)
+            .width(Size::fill())
+            .leading(icon(lucide::search(), 18., colors.text_secondary))
+            .trailing(paste)
+            .placeholder("Paste a proof to receive, paste an address or search contacts")
+            .on_submit(submit);
+
+        // What the field finds: the contacts, and the text itself to open.
+        let results = (!query.is_empty()).then(|| {
+            let mut rows: Vec<Rect> = found
+                .iter()
+                .map(|contact| contact_row(contact).on_press(press_contact(contact)))
+                .collect();
+            if address || found.is_empty() {
+                let mut open = open.clone();
+                let text = query.clone();
+                rows.push(
+                    list_row(
+                        icon_badge(lucide::arrow_up_right(), 38., ACCENT, ACCENT.with_a(36)),
+                        if busy() { "Opening…" } else { "Open" },
+                        Some(query.clone()),
+                    )
+                    .on_press(move |_| open(text.clone(), false)),
+                );
+            }
+            card(rows)
+        });
+
+        let strip = query.is_empty().then(|| {
+            let chips = known
+                .iter()
+                .take(STRIP)
+                .map(|contact| {
+                    contact_chip(
+                        avatar(contact.shown_icon().as_deref(), &contact.shown_name(), 52.),
+                        contact.shown_name(),
+                    )
+                    .key(contact.uri.0.clone())
+                    .on_press(press_contact(contact))
+                    .into_element()
+                })
+                .chain([contact_chip(
+                    icon_badge(
+                        lucide::user_plus(),
+                        52.,
+                        colors.text_secondary,
+                        colors.surface_secondary,
+                    )
+                    .into_element(),
+                    "Add".into(),
+                )
+                .key("add")
+                .on_press(move |_| {
+                    adding_contact.set(true);
+                    let _ = RouterContext::get().push(Route::Contacts);
+                })
+                .into_element()]);
+            rect()
+                .width(Size::fill())
+                .spacing(10.)
+                .child(
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .content(Content::flex())
+                        .cross_align(Alignment::center())
+                        .child(heading("Contacts").width(Size::flex(1.)))
+                        .child(
+                            rect()
+                                .horizontal()
+                                .padding((4., 6.))
+                                .spacing(2.)
+                                .cross_align(Alignment::center())
+                                .cursor(CursorIcon::Pointer)
+                                .on_press(move |_| {
+                                    adding_contact.set(false);
+                                    let _ = RouterContext::get().push(Route::Contacts);
+                                })
+                                .child(label().font_size(14.).color(ACCENT).text("All"))
+                                .child(icon(lucide::chevron_right(), 16., ACCENT)),
+                        ),
+                )
+                .child(
+                    ScrollView::new()
+                        .horizontal()
+                        .width(Size::fill())
+                        .height(Size::px(CHIP_HEIGHT))
+                        .spacing(8.)
+                        .show_scrollbar(false)
+                        .children(chips),
+                )
+        });
+
         let outcome: Option<Rect> = message.read().clone().map(|m| match m {
             Ok(text) => notice(text, POSITIVE),
             Err(e) => notice(e, NEGATIVE),
@@ -200,77 +362,35 @@ impl Component for ScanScreen {
                 rect()
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
-                    .spacing(16.)
                     .cross_align(Alignment::center())
-                    .child(Viewfinder { size: VIEWFINDER })
-                    .child(
-                        Input::new(input)
-                            .width(Size::fill())
-                            .placeholder("cop://… · example.com/order · lnbc… · cashu…")
-                            .on_submit({
-                                let mut open = open.clone();
-                                move |text: String| open(text, false)
-                            }),
-                    )
                     .child(
                         rect()
-                            .horizontal()
                             .width(Size::fill())
-                            .content(Content::flex())
-                            .spacing(8.)
-                            .child(
-                                button()
-                                    .width(Size::flex(1.))
-                                    .outline()
-                                    .on_press(move |_| {
-                                        spawn(async move {
-                                            if let Ok(text) = Clipboard::get_text().await {
-                                                input.set(text.trim().to_owned());
-                                            }
-                                        });
-                                    })
-                                    .child("Paste"),
-                            )
-                            .child(
-                                button()
-                                    .width(Size::flex(2.))
-                                    .filled()
-                                    .enabled(!input.read().trim().is_empty() && !busy())
-                                    .on_press({
-                                        let mut open = open.clone();
-                                        move |_| open(input.read().clone(), false)
-                                    })
-                                    .child(if busy() { "Opening…" } else { "Open" }),
-                            ),
-                    )
-                    .maybe_child(outcome)
-                    .child(
-                        rect()
-                            .horizontal()
-                            .width(Size::fill())
-                            .padding((14., 16.))
-                            .spacing(12.)
+                            .max_width(Size::px(520.))
+                            .spacing(16.)
                             .cross_align(Alignment::center())
-                            .corner_radius(16.)
-                            .background(palette().surface_secondary)
-                            .cursor(CursorIcon::Pointer)
-                            .on_press(|_| {
-                                let _ = RouterContext::get().push(Route::Receive);
-                            })
-                            .child(icon_badge(
-                                lucide::arrow_down_left(),
-                                38.,
-                                ACCENT,
-                                ACCENT.with_a(36),
-                            ))
+                            .child(Viewfinder { size: VIEWFINDER })
+                            .child(field)
+                            .maybe_child(outcome)
+                            .maybe_child(results)
+                            .maybe_child(strip)
                             .child(
-                                label()
-                                    .width(Size::flex(1.))
-                                    .font_size(16.)
-                                    .font_weight(FontWeight::BOLD)
-                                    .text("Request payment"),
-                            )
-                            .child(icon(lucide::chevron_right(), 20., palette().text_secondary)),
+                                list_row(
+                                    icon_badge(
+                                        lucide::arrow_down_left(),
+                                        38.,
+                                        ACCENT,
+                                        ACCENT.with_a(36),
+                                    ),
+                                    "Request payment",
+                                    Some("An invoice or a link to be paid with".into()),
+                                )
+                                .corner_radius(16.)
+                                .background(colors.surface_secondary)
+                                .on_press(|_| {
+                                    let _ = RouterContext::get().push(Route::Receive);
+                                }),
+                            ),
                     ),
             )
             .maybe_child(sheet.read().clone().map(|s| match s {
@@ -291,6 +411,84 @@ impl Component for ScanScreen {
                 }))
             }))
     }
+}
+
+/// How many contacts a search shows.
+const FOUND: usize = 5;
+/// How many contacts the strip under the scanner holds.
+const STRIP: usize = 12;
+const CHIP_HEIGHT: f32 = 82.;
+
+/// Whether typed text is something to open rather than a name to find: an address, an invoice
+/// or a token.
+fn looks_like_address(text: &str) -> bool {
+    text.contains([':', '.', '/', '{']) || (text.len() > 40 && !text.contains(' '))
+}
+
+/// A row to press: a picture, a title, and a line under it.
+fn list_row(picture: impl Into<Element>, title: impl Into<String>, line: Option<String>) -> Rect {
+    let colors = palette();
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .padding((12., 14.))
+        .spacing(12.)
+        .cross_align(Alignment::center())
+        .cursor(CursorIcon::Pointer)
+        .child(picture)
+        .child(
+            rect()
+                .width(Size::flex(1.))
+                .spacing(2.)
+                .child(
+                    label()
+                        .font_size(16.)
+                        .font_weight(FontWeight::BOLD)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(title.into()),
+                )
+                .maybe_child(line.map(|line| {
+                    label()
+                        .font_size(13.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(line)
+                })),
+        )
+}
+
+/// A contact found by a search.
+fn contact_row(contact: &Contact) -> Rect {
+    let name = contact.shown_name();
+    list_row(
+        avatar(contact.shown_icon().as_deref(), &name, 38.),
+        name,
+        contact
+            .shown_description()
+            .or_else(|| (!contact.saved).then(|| "Suggested".into())),
+    )
+    .key(contact.uri.0.clone())
+}
+
+/// A picture with a name under it, in the strip of contacts.
+fn contact_chip(picture: Element, name: String) -> Rect {
+    rect()
+        .width(Size::px(68.))
+        .spacing(6.)
+        .cross_align(Alignment::center())
+        .cursor(CursorIcon::Pointer)
+        .child(picture)
+        .child(
+            label()
+                .width(Size::fill())
+                .font_size(12.)
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis)
+                .text_align(TextAlign::Center)
+                .text(name),
+        )
 }
 
 /// Starts the scanner again when a scanned code did not open anything.

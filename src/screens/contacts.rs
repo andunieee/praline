@@ -6,7 +6,7 @@ use crate::{
     app::Route,
     engine::store::Contact,
     screens::sheet_card,
-    state::{FlowRequest, PendingFlow},
+    state::{AddingContact, FlowRequest, PendingFlow},
     ui::*,
 };
 
@@ -22,7 +22,7 @@ impl Component for ContactsScreen {
     fn render(&self) -> impl IntoElement {
         let engine = use_engine();
         let refresh = use_refresh();
-        let adding = use_state(|| false);
+        let adding = use_consume::<AddingContact>().0;
         let editing = use_state(|| None::<Contact>);
         let error = use_state(|| None::<String>);
 
@@ -93,7 +93,7 @@ impl Component for ContactsScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Contacts", false))
+            .child(page_header("Contacts", true))
             .child(
                 rect()
                     .width(Size::fill())

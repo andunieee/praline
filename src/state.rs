@@ -24,6 +24,10 @@ pub struct Refresh(pub State<u64>);
 #[derive(Clone, Copy, PartialEq)]
 pub struct PendingInvoice(pub State<Option<String>>);
 
+/// Whether the contacts screen shows the way to add one: it opens with it when asked to.
+#[derive(Clone, Copy, PartialEq)]
+pub struct AddingContact(pub State<bool>);
+
 /// The transaction the transaction screen is about, by the id of its list row.
 #[derive(Clone, Copy, PartialEq)]
 pub struct SelectedTx(pub State<Option<String>>);

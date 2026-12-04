@@ -3,7 +3,7 @@ use freya::{icons::lucide, prelude::*, router::*};
 use crate::{
     engine::Engine,
     screens::*,
-    state::{PendingFlow, PendingInvoice, Refresh, SelectedMint, SelectedTx},
+    state::{AddingContact, PendingFlow, PendingInvoice, Refresh, SelectedMint, SelectedTx},
     ui::{ACCENT, NEGATIVE, bump, icon, notice, palette},
 };
 
@@ -172,6 +172,8 @@ pub fn app() -> impl IntoElement {
     use_provide_context(move || PendingInvoice(invoice));
     let refresh = use_state(|| 0u64);
     use_provide_context(move || Refresh(refresh));
+    let adding_contact = use_state(|| false);
+    use_provide_context(move || AddingContact(adding_contact));
 
     // Opening the wallet takes the database and the node; it happens once, with the first frame.
     let engine = use_hook(|| Engine::start(&data_dir()));
@@ -255,7 +257,6 @@ impl Component for Shell {
             NavTab::new(Route::Scan, "Scan", lucide::scan_line, wide),
             NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
-            NavTab::new(Route::Contacts, "Contacts", lucide::users, wide),
             NavTab::new(Route::Settings, "Settings", lucide::settings, wide),
         ];
         let edge = |side: BorderWidth| {
@@ -357,7 +358,7 @@ impl Component for NavTab {
                 | Route::SendToken
                 | Route::ReceiveToken,
             ) => true,
-            (Route::Scan, Route::Order | Route::Receive) => true,
+            (Route::Scan, Route::Order | Route::Receive | Route::Contacts) => true,
             (Route::Transactions, Route::Transaction) => true,
             (a, b) => a == b,
         };

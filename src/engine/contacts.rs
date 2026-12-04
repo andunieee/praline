@@ -72,6 +72,20 @@ impl Contact {
             given(&self.icon)
         }
     }
+
+    /// Whether a search for `query` finds it: by its name, its description or its address,
+    /// ignoring case.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        [
+            Some(self.shown_name()),
+            self.shown_description(),
+            Some(self.uri.0.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|text| text.to_lowercase().contains(&query))
+    }
 }
 
 impl Engine {
@@ -225,5 +239,19 @@ mod tests {
         assert!(c.shown_icon().is_some());
         c.hide_icon = true;
         assert!(c.shown_icon().is_none());
+    }
+
+    #[test]
+    fn a_search_finds_it_by_name_description_or_address() {
+        let mut c = contact(&format!("cop://{KEY}"));
+        c.name = Some("Luigi's".into());
+        c.description = Some("Pizza by the slice".into());
+        assert!(c.matches("luigi"));
+        assert!(c.matches(" SLICE "));
+        assert!(c.matches(&KEY[..12]));
+        assert!(!c.matches("coffee"));
+        c.own_name = Some("Lunch".into());
+        assert!(c.matches("lunch"));
+        assert!(!c.matches("luigi"));
     }
 }
