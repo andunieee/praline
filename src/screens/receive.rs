@@ -17,7 +17,7 @@ enum Stage {
     Failed(String),
 }
 
-/// Cassis in: a `cop://` link to the wallet's own payment portal, which gives whoever pays the
+/// Cassis in, opened from the scan screen: a `cop://` link to the wallet's own payment portal, which gives whoever pays the
 /// user an invoice at one of the mints.
 ///
 /// TODO: a second way to receive, a gateway invoice, when a gateway and a preimage server are set
@@ -193,7 +193,7 @@ impl Component for ReceiveScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Receive", false))
+            .child(page_header("Request payment", true))
             .child(
                 rect()
                     .width(Size::fill())

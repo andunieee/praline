@@ -226,8 +226,8 @@ pub enum Route {
         Transactions,
         #[route("/transaction", TransactionScreen)]
         Transaction,
-        #[route("/pay", PayScreen)]
-        Pay,
+        #[route("/scan", ScanScreen)]
+        Scan,
         #[route("/receive", ReceiveScreen)]
         Receive,
         #[route("/order", OrderScreen)]
@@ -252,8 +252,7 @@ impl Component for Shell {
         let pan = crate::insets::use_keyboard_pan(insets);
 
         let tabs = [
-            NavTab::new(Route::Pay, "Pay", lucide::qr_code, wide),
-            NavTab::new(Route::Receive, "Receive", lucide::arrow_down_left, wide),
+            NavTab::new(Route::Scan, "Scan", lucide::scan_line, wide),
             NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
             NavTab::new(Route::Contacts, "Contacts", lucide::users, wide),
@@ -358,7 +357,7 @@ impl Component for NavTab {
                 | Route::SendToken
                 | Route::ReceiveToken,
             ) => true,
-            (Route::Pay, Route::Order) => true,
+            (Route::Scan, Route::Order | Route::Receive) => true,
             (Route::Transactions, Route::Transaction) => true,
             (a, b) => a == b,
         };

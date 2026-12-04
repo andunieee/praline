@@ -2,7 +2,6 @@ use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterConte
 
 use crate::{
     app::Route,
-    fmt,
     scan::{VIEWFINDER, Viewfinder},
     screens::{PayCard, PendingToken, RedeemCard, Sheet, message_card, sheet_card},
     state::{FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
@@ -44,15 +43,14 @@ fn classify(raw: &str) -> Scanned {
     }
 }
 
-/// Where payments start: scan or paste an order, an invoice or a token. Orders opened before are
-/// listed to be reopened.
+/// Where money moves: scan or paste an order or an invoice to pay, or a token to take, or ask to
+/// be paid.
 #[derive(PartialEq)]
-pub struct PayScreen;
+pub struct ScanScreen;
 
-impl Component for PayScreen {
+impl Component for ScanScreen {
     fn render(&self) -> impl IntoElement {
         let engine = use_engine();
-        let refresh = use_refresh();
         let mut pending_flow = use_consume::<PendingFlow>().0;
         let mut selected = use_consume::<SelectedMint>().0;
         let mut pending_invoice = use_consume::<PendingInvoice>().0;
@@ -189,71 +187,6 @@ impl Component for PayScreen {
             });
         }
 
-        let recent = use_future({
-            let engine = engine.clone();
-            move || {
-                let _ = refresh();
-                let engine = engine.clone();
-                async move {
-                    let mut flows = engine
-                        .db()
-                        .cop_sessions()
-                        .all()
-                        .map_err(|e| e.to_string())?;
-                    flows.sort_by_key(|f| std::cmp::Reverse(f.last_opened));
-                    flows.truncate(8);
-                    Ok::<_, String>(flows)
-                }
-            }
-        });
-
-        let recent_rows: Vec<Element> = match &*recent.state().read() {
-            FutureState::Fulfilled(Ok(flows)) => flows
-                .iter()
-                .filter_map(|flow| {
-                    let uri = freya_cop::CopUri::parse(&flow.uri).ok()?;
-                    let session = flow.id.0.clone();
-                    let title = flow
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| fmt::short(&uri.endpoint));
-                    let colors = palette();
-                    Some(
-                        rect()
-                            .key(session.clone())
-                            .horizontal()
-                            .width(Size::fill())
-                            .content(Content::flex())
-                            .padding((10., 0.))
-                            .spacing(12.)
-                            .cross_align(Alignment::center())
-                            .cursor(CursorIcon::Pointer)
-                            .on_press(move |_| {
-                                pending_flow.set(Some(FlowRequest {
-                                    uri: uri.clone(),
-                                    session: Some(session.clone()),
-                                }));
-                                let _ = RouterContext::get().push(Route::Order);
-                            })
-                            .child(icon_badge(lucide::store(), 38., ACCENT, ACCENT.with_a(36)))
-                            .child(
-                                rect()
-                                    .width(Size::flex(1.))
-                                    .child(label().font_size(15.).max_lines(1).text(title))
-                                    .child(
-                                        label()
-                                            .font_size(12.)
-                                            .color(colors.text_secondary)
-                                            .text(fmt::relative(flow.last_opened)),
-                                    ),
-                            )
-                            .into_element(),
-                    )
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-
         let outcome: Option<Rect> = message.read().clone().map(|m| match m {
             Ok(text) => notice(text, POSITIVE),
             Err(e) => notice(e, NEGATIVE),
@@ -262,7 +195,7 @@ impl Component for PayScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Pay", false))
+            .child(page_header("Scan", false))
             .child(
                 rect()
                     .width(Size::fill())
@@ -311,12 +244,34 @@ impl Component for PayScreen {
                             ),
                     )
                     .maybe_child(outcome)
-                    .maybe(!recent_rows.is_empty(), |el| {
-                        el.child(section(
-                            "Recent orders",
-                            rect().width(Size::fill()).children(recent_rows),
-                        ))
-                    }),
+                    .child(
+                        rect()
+                            .horizontal()
+                            .width(Size::fill())
+                            .padding((14., 16.))
+                            .spacing(12.)
+                            .cross_align(Alignment::center())
+                            .corner_radius(16.)
+                            .background(palette().surface_secondary)
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(|_| {
+                                let _ = RouterContext::get().push(Route::Receive);
+                            })
+                            .child(icon_badge(
+                                lucide::arrow_down_left(),
+                                38.,
+                                ACCENT,
+                                ACCENT.with_a(36),
+                            ))
+                            .child(
+                                label()
+                                    .width(Size::flex(1.))
+                                    .font_size(16.)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text("Request payment"),
+                            )
+                            .child(icon(lucide::chevron_right(), 20., palette().text_secondary)),
+                    ),
             )
             .maybe_child(sheet.read().clone().map(|s| match s {
                 Sheet::Pay { offer } => overlay(sheet_card().child(PayCard {
