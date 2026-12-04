@@ -1,33 +1,38 @@
 //! Bridge from Kotlin callbacks to the Freya renderer thread.
 
-use std::sync::OnceLock;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use freya::prelude::{
-    Code, GlobalContexts, Key, LaunchProxy, Modifiers, NamedKey, Platform, RendererContext,
-    use_side_effect,
+    Code, GlobalContexts, Key, Modifiers, NamedKey, Platform, RendererContext, use_side_effect,
 };
 use freya_core::integration::{ImeEventName, KeyboardEventName, PlatformEvent};
-use freya_winit::renderer::{NativeEvent, NativeWindowEvent, NativeWindowEventAction};
+use freya_winit::renderer::{
+    LaunchHandle, RendererMessage, RendererWindowMessage, RendererWindowPayload,
+};
 use jni::{
     EnvUnowned, JavaVM, jni_sig, jni_str,
     objects::{JObject, JString},
     strings::JNIStr,
     sys::jint,
 };
-use winit::{
-    event_loop::EventLoopProxy, platform::android::activity::AndroidApp, window::WindowId,
-};
+use winit::{platform::android::activity::AndroidApp, window::WindowId};
 
-static PROXY: OnceLock<EventLoopProxy<NativeEvent>> = OnceLock::new();
+static HANDLE: Mutex<Option<LaunchHandle>> = Mutex::new(None);
+/// Android has a single window; remembered here so events from JNI callbacks, which run without a
+/// Freya window context, can be addressed to it.
+static WINDOW_ID: AtomicUsize = AtomicUsize::new(0);
 
-pub fn install_proxy(proxy: EventLoopProxy<NativeEvent>) {
-    let _ = PROXY.set(proxy);
+pub fn install_handle(handle: LaunchHandle) {
+    *HANDLE.lock().unwrap() = Some(handle);
 }
 
 /// Runs `callback` on the renderer thread, where Freya state can be mutated.
 pub fn post_to_ui(callback: impl FnOnce(&mut RendererContext) + 'static) {
-    if let Some(proxy) = PROXY.get() {
-        let _ = LaunchProxy(proxy.clone()).post_callback(callback);
+    if let Some(handle) = HANDLE.lock().unwrap().as_ref() {
+        let _ = handle.post_callback(callback);
     }
 }
 
@@ -46,15 +51,17 @@ pub fn call_activity(method: &'static JNIStr) {
 
 /// Hands `events` to the focused node, the way winit hands over what an IME types.
 fn send_platform_events(events: impl IntoIterator<Item = PlatformEvent>) {
-    let Some(proxy) = PROXY.get() else {
+    let Some(handle) = HANDLE.lock().unwrap().as_ref().cloned() else {
         return;
     };
+    let window_id = WindowId::from_raw(WINDOW_ID.load(Ordering::Relaxed));
     for event in events {
-        let _ = proxy.send_event(NativeEvent::Window(NativeWindowEvent {
-            // Android has a single window, and winit gives it this id.
-            window_id: WindowId::dummy(),
-            action: NativeWindowEventAction::PlatformEvent(event),
-        }));
+        let _ = handle
+            .0
+            .send_message(RendererMessage::Window(RendererWindowMessage {
+                window_id,
+                payload: RendererWindowPayload::PlatformEvent(event),
+            }));
     }
 }
 
@@ -79,10 +86,9 @@ fn key_down(key: Key) -> PlatformEvent {
 /// suggest from, or delete, what was typed in another input.
 pub fn use_text_input() {
     use_side_effect(|| {
-        let _ = Platform::get()
-            .current_window()
-            .focused_accessibility_id
-            .read();
+        let window = Platform::get().current_window();
+        WINDOW_ID.store(window.id as usize, Ordering::Relaxed);
+        let _ = window.focused_accessibility_id.read();
         call_activity(jni_str!("restartTextInput"));
     });
 }

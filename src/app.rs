@@ -24,93 +24,100 @@ pub fn wallet_theme(dark: bool) -> Theme {
     // Three steps of surface: cards stand out from the background, what can be pressed is raised
     // above them (`surface_primary`) and what can be typed into is sunk below them
     // (`surface_tertiary`), so a field never looks like a button.
-    theme.colors = if dark {
-        ColorsSheet {
-            primary: ACCENT,
-            secondary: Color::from_rgb(110, 70, 48),
-            tertiary: Color::from_rgb(160, 104, 64),
-            background: Color::from_rgb(19, 14, 12),
-            surface_primary: Color::from_rgb(66, 51, 44),
-            surface_secondary: Color::from_rgb(39, 30, 26),
-            surface_tertiary: Color::from_rgb(26, 19, 16),
-            border: Color::from_rgb(78, 61, 53),
-            border_focus: ACCENT,
-            text_secondary: Color::from_rgb(192, 174, 163),
-            text_placeholder: Color::from_rgb(140, 124, 115),
-            text_highlight: ACCENT,
-            text_inverse: ON_ACCENT,
-            ..DARK_COLORS
-        }
+    let colors: [(ColorRole, Color); 13] = if dark {
+        [
+            (ColorRole::Primary, ACCENT),
+            (ColorRole::Secondary, Color::from_rgb(110, 70, 48)),
+            (ColorRole::Tertiary, Color::from_rgb(160, 104, 64)),
+            (ColorRole::Background, Color::from_rgb(19, 14, 12)),
+            (ColorRole::SurfacePrimary, Color::from_rgb(66, 51, 44)),
+            (ColorRole::SurfaceSecondary, Color::from_rgb(39, 30, 26)),
+            (ColorRole::SurfaceTertiary, Color::from_rgb(26, 19, 16)),
+            (ColorRole::Border, Color::from_rgb(78, 61, 53)),
+            (ColorRole::BorderFocus, ACCENT),
+            (ColorRole::TextSecondary, Color::from_rgb(192, 174, 163)),
+            (ColorRole::TextPlaceholder, Color::from_rgb(140, 124, 115)),
+            (ColorRole::TextHighlight, ACCENT),
+            (ColorRole::TextInverse, ON_ACCENT),
+        ]
     } else {
-        ColorsSheet {
-            primary: ACCENT,
-            secondary: Color::from_rgb(110, 70, 48),
-            tertiary: Color::from_rgb(160, 104, 64),
-            background: Color::from_rgb(246, 240, 234),
-            surface_primary: Color::from_rgb(232, 219, 207),
-            surface_secondary: Color::WHITE,
-            surface_tertiary: Color::from_rgb(249, 245, 241),
-            border: Color::from_rgb(219, 204, 191),
-            border_focus: ACCENT,
-            text_secondary: Color::from_rgb(108, 86, 74),
-            text_placeholder: Color::from_rgb(160, 143, 132),
-            text_highlight: ACCENT,
-            text_inverse: ON_ACCENT,
-            ..LIGHT_COLORS
-        }
+        [
+            (ColorRole::Primary, ACCENT),
+            (ColorRole::Secondary, Color::from_rgb(110, 70, 48)),
+            (ColorRole::Tertiary, Color::from_rgb(160, 104, 64)),
+            (ColorRole::Background, Color::from_rgb(246, 240, 234)),
+            (ColorRole::SurfacePrimary, Color::from_rgb(232, 219, 207)),
+            (ColorRole::SurfaceSecondary, Color::WHITE),
+            (ColorRole::SurfaceTertiary, Color::from_rgb(249, 245, 241)),
+            (ColorRole::Border, Color::from_rgb(219, 204, 191)),
+            (ColorRole::BorderFocus, ACCENT),
+            (ColorRole::TextSecondary, Color::from_rgb(108, 86, 74)),
+            (ColorRole::TextPlaceholder, Color::from_rgb(160, 143, 132)),
+            (ColorRole::TextHighlight, ACCENT),
+            (ColorRole::TextInverse, ON_ACCENT),
+        ]
     };
+    for (role, color) in colors {
+        theme.set_var(role.key(), color);
+    }
     let hover = Color::lerp(
-        theme.colors.surface_primary,
-        theme.colors.text_primary,
+        theme.color(ColorRole::SurfacePrimary),
+        theme.color(ColorRole::TextPrimary),
         0.08,
     );
     for key in ["button", "outline_button"] {
         let color = if key == "button" {
-            "text_primary"
+            ColorRole::TextPrimary
         } else {
-            "primary"
+            ColorRole::Primary
         };
-        theme.set(
+        theme.set_theme(
             key,
             ButtonColorsThemePreference {
-                background: Preference::Reference("surface_primary"),
+                background: Preference::Reference(ColorRole::SurfacePrimary.key()),
                 hover_background: Preference::Specific(hover),
                 border_fill: Preference::Specific(Color::TRANSPARENT),
-                focus_border_fill: Preference::Reference("border_focus"),
-                color: Preference::Reference(color),
+                focus_border_fill: Preference::Reference(ColorRole::BorderFocus.key()),
+                color: Preference::Reference(color.key()),
             },
         );
     }
     // A dropdown is pressed to open, so it is raised like a button.
-    theme.set(
+    theme.set_theme(
         "select",
         SelectThemePreference {
+            font_size: Preference::Reference(TextRole::Control.key()),
+            corner_radius: Preference::Reference(CornerRadiusRole::Lg.key()),
+            list_corner_radius: Preference::Reference(CornerRadiusRole::Xl.key()),
             width: Preference::Specific(Size::Inner),
             margin: Preference::Specific(Gaps::new_all(0.)),
-            select_background: Preference::Reference("background"),
-            background_button: Preference::Reference("surface_primary"),
+            padding: PaddingRole::COMPACT_WIDE.into(),
+            options_padding: PaddingRole::COMPACT.into(),
+            select_background: Preference::Reference(ColorRole::Background.key()),
+            background_button: Preference::Reference(ColorRole::SurfacePrimary.key()),
             hover_background: Preference::Specific(hover),
-            color: Preference::Reference("text_primary"),
-            border_fill: Preference::Reference("border"),
-            focus_border_fill: Preference::Reference("border_focus"),
-            arrow_fill: Preference::Reference("text_primary"),
+            color: Preference::Reference(ColorRole::TextPrimary.key()),
+            border_fill: Preference::Reference(ColorRole::Border.key()),
+            focus_border_fill: Preference::Reference(ColorRole::BorderFocus.key()),
+            arrow_fill: Preference::Reference(ColorRole::TextPrimary.key()),
         },
     );
-    theme.set(
+    theme.set_theme(
         "input",
         InputColorsThemePreference {
-            background: Preference::Reference("surface_tertiary"),
-            focus_background: Preference::Reference("surface_tertiary"),
-            color: Preference::Reference("text_primary"),
-            placeholder_color: Preference::Reference("text_placeholder"),
-            border_fill: Preference::Reference("border"),
-            focus_border_fill: Preference::Reference("border_focus"),
+            background: Preference::Reference(ColorRole::SurfaceTertiary.key()),
+            focus_background: Preference::Reference(ColorRole::SurfaceTertiary.key()),
+            color: Preference::Reference(ColorRole::TextPrimary.key()),
+            placeholder_color: Preference::Reference(ColorRole::TextPlaceholder.key()),
+            border_fill: Preference::Reference(ColorRole::Border.key()),
+            focus_border_fill: Preference::Reference(ColorRole::BorderFocus.key()),
         },
     );
     // As tall as a wide button, so the two line up when one follows the other.
-    theme.set(
+    theme.set_theme(
         "input_layout",
         InputLayoutThemePreference {
+            font_size: Preference::Reference(TextRole::Control.key()),
             corner_radius: Preference::Specific(CornerRadius::new_all(8.)),
             padding: Preference::Specific(Gaps::new(10., 12., 10., 12.)),
         },

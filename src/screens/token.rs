@@ -177,9 +177,11 @@ impl Component for ReceiveTokenScreen {
                             .placeholder("cashuA… / cashuB…"),
                     )
                     .child(wide_button("Paste").outline().on_press(move |_| {
-                        if let Ok(text) = Clipboard::get() {
-                            token.set(text.trim().to_owned());
-                        }
+                        spawn(async move {
+                            if let Ok(text) = Clipboard::get_text().await {
+                                token.set(text.trim().to_owned());
+                            }
+                        });
                     }))
                     .maybe_child(outcome)
                     .child(

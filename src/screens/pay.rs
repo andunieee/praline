@@ -290,9 +290,11 @@ impl Component for PayScreen {
                                     .width(Size::flex(1.))
                                     .outline()
                                     .on_press(move |_| {
-                                        if let Ok(text) = Clipboard::get() {
-                                            input.set(text.trim().to_owned());
-                                        }
+                                        spawn(async move {
+                                            if let Ok(text) = Clipboard::get_text().await {
+                                                input.set(text.trim().to_owned());
+                                            }
+                                        });
                                     })
                                     .child("Paste"),
                             )

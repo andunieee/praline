@@ -97,9 +97,11 @@ impl Component for OnchainWithdrawScreen {
                         .width(Size::fill())
                         .outline()
                         .on_press(move |_| {
-                            if let Ok(text) = Clipboard::get() {
-                                address.set(text.trim().to_owned());
-                            }
+                            spawn(async move {
+                                if let Ok(text) = Clipboard::get_text().await {
+                                    address.set(text.trim().to_owned());
+                                }
+                            });
                         })
                         .child("Paste"),
                 )

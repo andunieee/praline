@@ -20,8 +20,32 @@ pub const NEGATIVE: Color = Color::from_rgb(235, 95, 95);
 /// Money that left: told apart from [`NEGATIVE`], which is for what failed.
 pub const OUTGOING: Color = Color::from_rgb(120, 160, 230);
 
-pub fn palette() -> ColorsSheet {
-    get_theme_or_default().read().colors.clone()
+/// The theme colors this wallet draws with.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub border: Color,
+    pub surface_primary: Color,
+    pub surface_secondary: Color,
+    pub surface_tertiary: Color,
+    pub text_inverse: Color,
+    pub text_placeholder: Color,
+    pub text_primary: Color,
+    pub text_secondary: Color,
+}
+
+pub fn palette() -> Palette {
+    let theme = get_theme_or_default();
+    let theme = theme.read();
+    Palette {
+        border: theme.color(ColorRole::Border),
+        surface_primary: theme.color(ColorRole::SurfacePrimary),
+        surface_secondary: theme.color(ColorRole::SurfaceSecondary),
+        surface_tertiary: theme.color(ColorRole::SurfaceTertiary),
+        text_inverse: theme.color(ColorRole::TextInverse),
+        text_placeholder: theme.color(ColorRole::TextPlaceholder),
+        text_primary: theme.color(ColorRole::TextPrimary),
+        text_secondary: theme.color(ColorRole::TextSecondary),
+    }
 }
 
 pub fn use_engine() -> Engine {
@@ -264,7 +288,7 @@ impl Component for CopyButton {
             .background(palette().surface_primary)
             .cursor(CursorIcon::Pointer)
             .on_press(move |_| {
-                let _ = Clipboard::set(text.clone());
+                Clipboard::set_text_deferred(text.clone());
                 copied.set(true);
             })
             .child(icon(
@@ -438,7 +462,7 @@ impl Component for QrCard {
                     .background(colors.surface_secondary)
                     .cursor(CursorIcon::Pointer)
                     .on_press(move |_| {
-                        let _ = Clipboard::set(data.clone());
+                        Clipboard::set_text_deferred(data.clone());
                         copied.set(true);
                     })
                     // Whole, so it can be checked against what the payer sees: it wraps anywhere,

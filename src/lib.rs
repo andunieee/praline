@@ -44,7 +44,6 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
         android::AndroidPlugin,
         prelude::{LaunchConfig, WindowConfig, launch},
     };
-    use freya_winit::renderer::NativeEvent;
     use winit::{event_loop::EventLoop, platform::android::EventLoopBuilderExtAndroid};
 
     android_logger::init_once(
@@ -56,7 +55,7 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
     // Activity while the process lives. If that happens there is nothing to run here: return so
     // android-activity finishes the Activity, and `MainActivity.onDestroy` ends the process so the
     // next launch starts with a fresh event loop.
-    let event_loop = match EventLoop::<NativeEvent>::with_user_event()
+    let event_loop = match EventLoop::builder()
         .with_android_app(droid_app.clone())
         .build()
     {
@@ -67,12 +66,14 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
         }
     };
 
-    crate::android::install_proxy(event_loop.create_proxy());
-
     launch(
         LaunchConfig::new()
             .with_plugin(AndroidPlugin::new(droid_app))
             .with_window(WindowConfig::new(app))
-            .with_event_loop(event_loop),
+            .with_event_loop(event_loop)
+            .with_task(|handle| {
+                crate::android::install_handle(handle);
+                async {}
+            }),
     )
 }

@@ -94,9 +94,11 @@ impl Component for WithdrawScreen {
                         .width(Size::fill())
                         .outline()
                         .on_press(move |_| {
-                            if let Ok(text) = Clipboard::get() {
-                                invoice.set(text.trim().to_owned());
-                            }
+                            spawn(async move {
+                                if let Ok(text) = Clipboard::get_text().await {
+                                    invoice.set(text.trim().to_owned());
+                                }
+                            });
                         })
                         .child("Paste"),
                 )
