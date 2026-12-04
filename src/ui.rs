@@ -374,13 +374,17 @@ impl Component for QrCard {
         let mut copied = use_state(|| false);
         let colors = palette();
         let data = self.data.clone();
+        let animated = use_memo({
+            let data = self.data.clone();
+            move || animated_token(&data)
+        });
         let qr = use_memo({
             let data = self.data.clone();
-            move || animated().is_none().then(|| qr_svg(&data)).flatten()
+            move || animated.read().is_none().then(|| qr_svg(&data)).flatten()
         });
         let mut frame = use_state(|| 0usize);
         use_future(move || {
-            let count = animated().map_or(0, |frames| frames.0.len());
+            let count = animated.read().as_ref().map_or(0, |frames| frames.0.len());
             async move {
                 if count == 0 {
                     return;
@@ -392,6 +396,17 @@ impl Component for QrCard {
                 }
             }
         });
+        let shown = animated
+            .read()
+            .as_ref()
+            .and_then(|frames| frames.0.get(frame() % frames.0.len()).cloned())
+            .map(|handle| {
+                image(handle)
+                    .width(Size::px(260.))
+                    .height(Size::px(260.))
+                    .sampling_mode(SamplingMode::Nearest)
+                    .into_element()
+            });
 
         rect()
             .width(Size::fill())
@@ -402,6 +417,7 @@ impl Component for QrCard {
                     .padding(14.)
                     .corner_radius(24.)
                     .background(Color::WHITE)
+                    .maybe_child(shown)
                     .map(qr.read().clone(), |el, bytes| {
                         el.child(
                             SvgViewer::new((self.data.clone(), bytes))
@@ -412,23 +428,10 @@ impl Component for QrCard {
             )
             .child(
                 rect()
-        let animated = use_memo({
-            let data = self.data.clone();
-            move || animated_token(&data)
-        });
                     .horizontal()
                     .width(Size::fill())
                     .content(Content::flex())
                     .cross_align(Alignment::center())
-        let shown = animated()
-            .and_then(|frames| frames.0.get(frame() % frames.0.len()).cloned())
-            .map(|handle| {
-                image(handle)
-                    .width(Size::px(260.))
-                    .height(Size::px(260.))
-                    .sampling_mode(SamplingMode::Nearest)
-                    .into_element()
-            });
                     .spacing(10.)
                     .padding((12., 14.))
                     .corner_radius(14.)
@@ -439,7 +442,6 @@ impl Component for QrCard {
                         copied.set(true);
                     })
                     // Whole, so it can be checked against what the payer sees: it wraps anywhere,
-                    .maybe_child(shown)
                     // having no spaces to wrap at.
                     .child(
                         label()
