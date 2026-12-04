@@ -799,3 +799,104 @@ pub fn overlay(content: impl Into<Element>) -> Rect {
         .background(Color::BLACK.with_a(170))
         .child(content)
 }
+
+/// A round picture of someone: the image at `icon` (a `data:` URI or a web address), else the
+/// first letter of `name`, which also stands in when the image cannot be shown.
+pub fn avatar(icon: Option<&str>, name: &str, size: f32) -> Element {
+    let first = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect());
+    let letter = rect()
+        .width(Size::px(size))
+        .height(Size::px(size))
+        .corner_radius(size / 2.)
+        .background(ACCENT.with_a(36))
+        .center()
+        .child(
+            label()
+                .font_size(size * 0.45)
+                .font_weight(FontWeight::BOLD)
+                .color(ACCENT)
+                .text(first),
+        )
+        .into_element();
+    match icon.and_then(|src| picture(src, size, letter.clone())) {
+        Some(picture) => rect()
+            .width(Size::px(size))
+            .height(Size::px(size))
+            .corner_radius(size / 2.)
+            .overflow(Overflow::Clip)
+            .child(picture)
+            .into_element(),
+        None => letter,
+    }
+}
+
+/// The image at `src`, `fallback` in its place if it does not load.
+fn picture(src: &str, size: f32, fallback: Element) -> Option<Element> {
+    use base64::Engine as _;
+
+    let on_error = move |_| fallback.clone();
+    if let Some(rest) = src.strip_prefix("data:") {
+        let (meta, data) = rest.split_once(',')?;
+        let meta = meta.to_ascii_lowercase();
+        let bytes = Bytes::from(if meta.ends_with(";base64") {
+            base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .ok()?
+        } else {
+            percent_decode(data)
+        });
+        if meta.starts_with("image/svg+xml") {
+            return Some(
+                SvgViewer::new(bytes)
+                    .width(Size::px(size))
+                    .height(Size::px(size))
+                    .error_renderer(on_error)
+                    .into_element(),
+            );
+        }
+        return Some(
+            ImageViewer::new((src.to_owned(), bytes))
+                .width(Size::px(size))
+                .height(Size::px(size))
+                .error_renderer(on_error)
+                .into_element(),
+        );
+    }
+    let url = Url::parse(src)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    Some(
+        ImageViewer::new(url)
+            .width(Size::px(size))
+            .height(Size::px(size))
+            .error_renderer(on_error)
+            .into_element(),
+    )
+}
+
+/// The bytes of a `data:` URI that is not base64: `%XX` escapes decoded.
+fn percent_decode(data: &str) -> Vec<u8> {
+    let bytes = data.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| data.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}

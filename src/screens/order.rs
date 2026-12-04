@@ -50,6 +50,33 @@ impl Component for OrderScreen {
                 Some(Rc::new(RefCell::new(session)))
             }
         });
+        // The first metadata of the session suggests its server as a contact, or updates the
+        // contact it is with what it says of itself now.
+        use_future({
+            let (engine, session) = (engine.clone(), session.clone());
+            move || {
+                let (engine, session) = (engine.clone(), session.clone());
+                async move {
+                    let Some(session) = session else {
+                        return;
+                    };
+                    loop {
+                        let seen = {
+                            let mut session = session.borrow_mut();
+                            let metadata = session.metadata();
+                            metadata.map(|m| (session.uri().clone(), m))
+                        };
+                        if let Some((uri, metadata)) = seen {
+                            if let Err(e) = engine.saw_contact(&uri, &metadata) {
+                                tracing::warn!("keeping the contact of {uri}: {e}");
+                            }
+                            return;
+                        }
+                        async_io::Timer::after(std::time::Duration::from_millis(500)).await;
+                    }
+                }
+            }
+        });
         let Some(session) = session else {
             return rect()
                 .expanded()

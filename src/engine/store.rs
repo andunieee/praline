@@ -1,6 +1,7 @@
 //! `<data>/praline.redb`: everything the wallet keeps, in orangedb.
 //!
-//! * [`Db`] holds the wallet's own records: Cassis payments and the COP sessions it opened.
+//! * [`Db`] holds the wallet's own records: Cassis payments, the COP sessions it opened and the
+//!   contacts made of their servers.
 //! * [`CdkStore`] is cdk's wallet database (proofs, quotes, keysets, sagas, ...) on top of the
 //!   same file: cdk ships no database of its own, only the trait, so the rows are cdk's types as
 //!   JSON blobs under a kind, indexed by the kind and the mint they belong to.
@@ -80,6 +81,32 @@ pub mod schema {
         /// The `cop://` URI it was opened with.
         pub uri: String,
         pub name: Option<String>,
+        #[index]
+        pub last_opened: u64,
+    }
+
+    /// A server whose reusable `cop://` page was opened, or that was added by hand: a contact once
+    /// kept, a suggestion until then. It keeps what the server says of itself next to what the
+    /// user calls it instead, so either can be shown.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Contact {
+        /// The `cop://` URI its page is opened with.
+        #[id(String)]
+        pub uri: ContactUri,
+        /// What the first metadata of the last session opened to it said.
+        pub name: Option<String>,
+        pub description: Option<String>,
+        /// The URL of its icon.
+        pub icon: Option<String>,
+        /// The name the user gave it instead.
+        pub own_name: Option<String>,
+        /// The description the user gave it instead, maybe empty to show none.
+        pub own_description: Option<String>,
+        /// Show the first letter of its name rather than its icon.
+        pub hide_icon: bool,
+        /// Kept as a contact, rather than only suggested.
+        pub saved: bool,
         #[index]
         pub last_opened: u64,
     }

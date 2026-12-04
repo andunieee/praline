@@ -6,6 +6,7 @@
 
 mod cassis;
 mod chain;
+mod contacts;
 mod htlc;
 mod invoice;
 mod mints;

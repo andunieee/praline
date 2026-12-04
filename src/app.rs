@@ -232,6 +232,8 @@ pub enum Route {
         Receive,
         #[route("/order", OrderScreen)]
         Order,
+        #[route("/contacts", ContactsScreen)]
+        Contacts,
         #[route("/settings", SettingsScreen)]
         Settings,
 }
@@ -254,6 +256,7 @@ impl Component for Shell {
             NavTab::new(Route::Receive, "Receive", lucide::arrow_down_left, wide),
             NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
+            NavTab::new(Route::Contacts, "Contacts", lucide::users, wide),
             NavTab::new(Route::Settings, "Settings", lucide::settings, wide),
         ];
         let edge = |side: BorderWidth| {

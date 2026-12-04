@@ -1,3 +1,4 @@
+mod contacts;
 mod deposit;
 mod home;
 mod mint;
@@ -14,6 +15,7 @@ mod transaction;
 mod transactions;
 mod withdraw;
 
+pub use contacts::*;
 pub use deposit::*;
 pub use home::*;
 pub use mint::*;

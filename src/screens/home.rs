@@ -86,7 +86,7 @@ fn top_bar() -> Rect {
     )
 }
 
-const CARD: f32 = 148.;
+pub(crate) const CARD: f32 = 148.;
 
 /// A mint being dragged to another place in the list, by URL.
 #[derive(Clone, PartialEq)]
@@ -209,8 +209,8 @@ impl Component for MintCard {
 }
 
 #[derive(PartialEq)]
-struct AddTile {
-    adding: State<bool>,
+pub(crate) struct AddTile {
+    pub adding: State<bool>,
 }
 
 impl Component for AddTile {

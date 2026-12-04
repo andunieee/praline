@@ -32,6 +32,8 @@ orangedb = "0.3.0"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Decodes the `data:` URIs contacts send their icons as.
+base64 = "0.22"
 async-trait = "0.1"
 bip39 = "2.2.2"
 bitcoin = "0.32.2"
