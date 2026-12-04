@@ -8,8 +8,6 @@ use crate::{
     ui::*,
 };
 
-const PRESETS: &[u64] = &[100, 1_000, 5_000, 21_000];
-
 #[derive(Clone, PartialEq)]
 enum Stage {
     Asking,
@@ -114,7 +112,7 @@ impl Component for ReceiveScreen {
                         .spacing(16.)
                         .child(AmountKeypad {
                             amount,
-                            presets: PRESETS,
+                            presets: &[],
                             variable: true,
                         })
                         .child(

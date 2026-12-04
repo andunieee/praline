@@ -494,7 +494,7 @@ pub fn action_rows(actions: Vec<Element>) -> Rect {
 #[derive(Clone, Copy, PartialEq)]
 enum Key {
     Digit(u64),
-    DoubleZero,
+    Clear,
     Backspace,
 }
 
@@ -502,7 +502,7 @@ const KEYPAD: [[Key; 3]; 4] = [
     [Key::Digit(1), Key::Digit(2), Key::Digit(3)],
     [Key::Digit(4), Key::Digit(5), Key::Digit(6)],
     [Key::Digit(7), Key::Digit(8), Key::Digit(9)],
-    [Key::DoubleZero, Key::Digit(0), Key::Backspace],
+    [Key::Clear, Key::Digit(0), Key::Backspace],
 ];
 
 const MAX_DIGITS: usize = 10;
@@ -514,7 +514,7 @@ pub struct AmountKeypad {
     pub amount: State<u64>,
     pub presets: &'static [u64],
     /// Whether `0` means the payer chooses the amount: the display says so instead of showing `0`,
-    /// and a preset sets it back to `0`.
+    /// and offers to set it back to `0`.
     pub variable: bool,
 }
 
@@ -528,7 +528,7 @@ impl Component for AmountKeypad {
             let current = amount();
             let next = match key {
                 Key::Digit(d) if current.to_string().len() < MAX_DIGITS => current * 10 + d,
-                Key::DoubleZero if current.to_string().len() + 2 <= MAX_DIGITS => current * 100,
+                Key::Clear => 0,
                 Key::Backspace => current / 10,
                 _ => current,
             };
@@ -559,26 +559,31 @@ impl Component for AmountKeypad {
                                 fmt::sats(value)
                             }),
                     )
-                    .child(
+                    .maybe_child((self.variable && !choosing).then(|| {
+                        rect()
+                            .padding((4., 8.))
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(move |_| amount.set(0))
+                            .child(
+                                label()
+                                    .font_size(13.)
+                                    .color(ACCENT)
+                                    .text("Let the payer choose"),
+                            )
+                    }))
+                    .maybe_child((!self.presets.is_empty()).then(|| {
                         rect()
                             .horizontal()
                             .content(Content::wrap_spacing(8.))
                             .spacing(8.)
-                            .maybe_child(self.variable.then(|| {
-                                Chip::new()
-                                    .cursor(CursorIcon::Pointer)
-                                    .selected(value == 0)
-                                    .on_press(move |_| amount.set(0))
-                                    .child("Payer chooses")
-                            }))
                             .children(self.presets.iter().map(|&preset| {
                                 Chip::new()
                                     .cursor(CursorIcon::Pointer)
                                     .selected(value == preset)
                                     .on_press(move |_| amount.set(preset))
                                     .child(fmt::group_thousands(preset))
-                            })),
-                    ),
+                            }))
+                    })),
             )
             .child(
                 rect()
@@ -612,10 +617,10 @@ fn keypad_button(key: Key, mut on_press: impl FnMut(Key) + 'static) -> Rect {
                 .font_weight(FontWeight::BOLD)
                 .text(d.to_string())
                 .into_element(),
-            Key::DoubleZero => label()
+            Key::Clear => label()
                 .font_size(22.)
                 .font_weight(FontWeight::BOLD)
-                .text("00")
+                .text("C")
                 .into_element(),
             Key::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
         })
