@@ -7,6 +7,9 @@ plugins {
 /** The ABIs to build the Rust library for: `-PrustAbis=arm64-v8a` keeps the release APK to phones. */
 val rustAbis = (findProperty("rustAbis") as String? ?: "arm64-v8a,x86_64").split(',').map { it.trim() }
 
+/** `-PtestMoney` builds Praline Test, for test money: another app beside Praline, with its own data. */
+val testMoney = findProperty("testMoney") != null
+
 android {
     namespace = "dev.praline.wallet"
     compileSdk {
@@ -16,7 +19,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.praline.wallet"
+        applicationId = if (testMoney) "dev.praline.wallet.test" else "dev.praline.wallet"
+        manifestPlaceholders["appLabel"] = if (testMoney) "Praline Test" else "Praline"
         minSdk = 24
         targetSdk = 36
         // The version is the git tag (Cargo.toml has no version field). -Pversion or VERSION overrides the
@@ -117,7 +121,8 @@ tasks.register<Exec>("buildRustLibrary") {
     // projects: it writes to a staging directory, and only praline's library is taken from there.
     commandLine(listOf("cargo", "ndk", "-o", "android/app/build/rustJniLibs/", "--platform", "24") +
         rustAbis.flatMap { listOf("-t", it) } +
-        listOf("build", "--lib", "--release"))
+        listOf("build", "--lib", "--release") +
+        (if (testMoney) listOf("--features", "test-money") else emptyList()))
 }
 
 tasks.register<Sync>("copyRustLibrary") {

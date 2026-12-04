@@ -141,23 +141,34 @@ fn data_dir() -> std::path::PathBuf {
     dirs_next()
 }
 
+/// The folder the wallet's files are in: the build for test money keeps its own, apart from the
+/// sats.
+const DATA_NAME: &str = if crate::engine::TEST_MONEY {
+    "praline-test"
+} else {
+    "praline"
+};
+
 #[cfg(not(target_os = "android"))]
 fn dirs_next() -> std::path::PathBuf {
     std::env::var_os("PRALINE_HOME")
         .map(Into::into)
         .or_else(|| {
-            std::env::var_os("XDG_DATA_HOME").map(|d| std::path::PathBuf::from(d).join("praline"))
+            std::env::var_os("XDG_DATA_HOME").map(|d| std::path::PathBuf::from(d).join(DATA_NAME))
         })
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|d| std::path::PathBuf::from(d).join(".local/share/praline"))
+            std::env::var_os("HOME").map(|d| {
+                std::path::PathBuf::from(d)
+                    .join(".local/share")
+                    .join(DATA_NAME)
+            })
         })
-        .unwrap_or_else(|| std::path::PathBuf::from("praline-data"))
+        .unwrap_or_else(|| std::path::PathBuf::from(format!("{DATA_NAME}-data")))
 }
 
 #[cfg(target_os = "android")]
 fn dirs_next() -> std::path::PathBuf {
-    std::path::PathBuf::from("praline-data")
+    std::path::PathBuf::from(format!("{DATA_NAME}-data"))
 }
 
 pub fn app() -> impl IntoElement {
@@ -281,7 +292,7 @@ impl Component for Shell {
                         .font_size(20.)
                         .font_weight(FontWeight::BOLD)
                         .margin((0., 12., 16., 12.))
-                        .text("Praline"),
+                        .text(crate::NAME),
                 )
                 .children(tabs.map(|tab| tab.into_element()))
         } else {

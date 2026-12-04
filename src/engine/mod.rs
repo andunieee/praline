@@ -35,6 +35,11 @@ pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
 pub use transactions::{SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
 
+/// Whether this is the build for test money (`--features test-money`): it takes the mints of
+/// testnets, signet, regtest and fake backends, and refuses those of real sats. The other build
+/// does the opposite.
+pub const TEST_MONEY: bool = cfg!(feature = "test-money");
+
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]
 pub struct Engine(Arc<Inner>);
@@ -270,7 +275,7 @@ mod tests {
     use super::{mints::DepositState, *};
 
     /// Against a public test mint, which pays its own invoices. Run with
-    /// `cargo test --lib -- --ignored --nocapture engine_smoke`.
+    /// `cargo test --lib --features test-money -- --ignored --nocapture engine_smoke`.
     #[test]
     #[ignore = "needs the network"]
     fn engine_smoke() {
@@ -318,6 +323,20 @@ mod tests {
                 DepositState::Expired => panic!("the invoice expired"),
             }
         }
+    }
+
+    /// A mint with a fake backend is test money, a mint of mainnet real sats: each build takes
+    /// only its own. Run with `cargo test --lib [--features test-money] -- --ignored money_of_mints`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn money_of_mints() {
+        let dir = std::env::temp_dir().join(format!("praline-money-{}", store::unix_now()));
+        let engine = Engine::start(&dir).expect("start");
+        let fake = engine.run_blocking(engine.add_mint("https://testnut.cashudevkit.org"));
+        let real = engine.run_blocking(engine.add_mint("https://mint.minibits.cash/Bitcoin"));
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(fake.is_ok(), TEST_MONEY, "{fake:?}");
+        assert_eq!(real.is_ok(), !TEST_MONEY, "{real:?}");
     }
 
     /// One fresh wallet pays another through the links of its portal: a simple one, then one

@@ -1,12 +1,14 @@
 use std::{collections::HashSet, str::FromStr, sync::Arc};
 
 use cdk::{
-    Amount,
+    Amount, Bolt11Invoice, MintQuoteRequest,
     amount::SplitTarget,
     cdk_database::WalletDatabase,
+    lightning_invoice::Currency,
     mint_url::MintUrl,
     nuts::{
-        CurrencyUnit, MeltQuoteState, MintQuoteState, PaymentMethod, Token, nut00::KnownMethod,
+        CurrencyUnit, MeltQuoteState, MintInfo, MintQuoteBolt11Request, MintQuoteOnchainRequest,
+        MintQuoteState, PaymentMethod, SecretKey, Token, nut00::KnownMethod,
         nut04::MintMethodOptions,
     },
     wallet::{
@@ -16,7 +18,7 @@ use cdk::{
 };
 
 use super::{
-    Engine, chain,
+    Engine, TEST_MONEY, chain,
     htlc::{refund_key, refundable_with, token_payment_hash},
     store::{
         Blob, BlobKey, CassisDirection, CassisTxHash, DepositQuoteId, DepositRecord, unix_now,
@@ -79,6 +81,86 @@ pub fn normalize_mint_url(input: &str) -> Result<String, String> {
         .map_err(|e| format!("not a mint address: {e}"))
 }
 
+/// Seconds the fake backend of a test mint may take to settle an invoice nobody paid.
+const FAKE_SETTLE_SECS: u64 = 6;
+
+/// Whether the wallet can hold the ecash of a mint: it must deal in sats, and in the money of
+/// this build, see [`TEST_MONEY`].
+async fn check_money(wallet: &Wallet, info: &MintInfo) -> Result<(), String> {
+    let client = wallet.mint_connector();
+    let keysets = client
+        .get_mint_keysets()
+        .await
+        .map_err(|e| format!("this mint does not answer: {e}"))?;
+    if !keysets
+        .keysets
+        .iter()
+        .any(|k| k.active && k.unit == CurrencyUnit::Sat)
+    {
+        return Err("this mint does not deal in sats".into());
+    }
+    match (real_sats(wallet, info).await?, TEST_MONEY) {
+        (true, true) => Err("this mint deals in real sats, not test money".into()),
+        (false, false) => Err("this mint deals in test money, not real sats".into()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the sats of a mint are real, from where it takes deposits: a lightning invoice or an
+/// address of mainnet, and an invoice that nobody pays staying unpaid (the fake backends of test
+/// mints settle theirs by themselves, mainnet-looking or not). A mint that takes no deposits
+/// cannot be told, and its sats are not taken for real.
+async fn real_sats(wallet: &Wallet, info: &MintInfo) -> Result<bool, String> {
+    let client = wallet.mint_connector();
+    let answer = |e: cdk::Error| format!("this mint does not answer: {e}");
+    let deposit = |method: &PaymentMethod| {
+        (!info.nuts.nut04.disabled)
+            .then(|| info.nuts.nut04.get_settings(&CurrencyUnit::Sat, method))
+            .flatten()
+    };
+    if let Some(settings) = deposit(&PaymentMethod::BOLT11) {
+        let quote = client
+            .post_mint_quote(MintQuoteRequest::Bolt11(MintQuoteBolt11Request {
+                amount: settings.min_amount.unwrap_or(Amount::ONE).max(Amount::ONE),
+                unit: CurrencyUnit::Sat,
+                description: None,
+                pubkey: None,
+            }))
+            .await
+            .map_err(answer)?;
+        let invoice = Bolt11Invoice::from_str(quote.request())
+            .map_err(|e| format!("this mint gives an invalid invoice: {e}"))?;
+        if invoice.currency() != Currency::Bitcoin {
+            return Ok(false);
+        }
+        for _ in 0..FAKE_SETTLE_SECS {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let state = client
+                .get_mint_quote_status(PaymentMethod::BOLT11, quote.quote())
+                .await
+                .map_err(answer)?
+                .state();
+            if matches!(state, Some(MintQuoteState::Paid | MintQuoteState::Issued)) {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if deposit(&PaymentMethod::Known(KnownMethod::Onchain)).is_some() {
+        let quote = client
+            .post_mint_quote(MintQuoteRequest::Onchain(MintQuoteOnchainRequest {
+                unit: CurrencyUnit::Sat,
+                pubkey: SecretKey::generate().public_key(),
+            }))
+            .await
+            .map_err(answer)?;
+        let address = bitcoin::Address::from_str(quote.request())
+            .map_err(|e| format!("this mint gives an invalid address: {e}"))?;
+        return Ok(address.is_valid_for_network(bitcoin::Network::Bitcoin));
+    }
+    Ok(false)
+}
+
 impl Engine {
     /// The cdk wallet of `url`, made on first use.
     pub(crate) fn wallet(&self, url: &str) -> Result<Arc<Wallet>, String> {
@@ -109,6 +191,7 @@ impl Engine {
                 .load_mint_info()
                 .await
                 .map_err(|e| format!("this mint does not answer: {e}"))?;
+            check_money(&wallet, &info).await?;
             cdk::cdk_database::WalletDatabase::add_mint(
                 &engine.0.store,
                 MintUrl::from_str(&url).map_err(|e| e.to_string())?,

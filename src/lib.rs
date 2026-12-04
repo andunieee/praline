@@ -17,6 +17,13 @@ mod ui;
 
 pub use app::app;
 
+/// What the app is called: the build for test money says so.
+pub const NAME: &str = if engine::TEST_MONEY {
+    "Praline Test"
+} else {
+    "Praline"
+};
+
 /// Select rustls' process-wide crypto provider.
 ///
 /// Both `ring` (through iroh and cdk's reqwest) and `aws-lc-rs` (through cassis-wallet) end up in

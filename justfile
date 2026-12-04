@@ -2,8 +2,13 @@
 desktop:
     cargo run
 
+# Run the desktop app for test money (Praline Test).
+desktop-test:
+    cargo run --features test-money
+
 # Signed release APK in android/app/build/outputs/apk/release (uses ~/android-release/signing.properties when present).
-apk:
+# `just apk -PtestMoney` builds Praline Test, for test money.
+apk *gradle_args:
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -11,10 +16,11 @@ apk:
     export ANDROID_SDK_ROOT="$ANDROID_HOME"
     export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/26.3.11579264}"
 
-    ./android/gradlew -p android assembleRelease
+    ./android/gradlew -p android assembleRelease {{gradle_args}}
 
 # Build the Android app and install it on every connected adb device.
-android:
+# `just android -PtestMoney` builds Praline Test, for test money.
+android *gradle_args:
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -24,7 +30,7 @@ android:
 
     rustup target add aarch64-linux-android x86_64-linux-android
 
-    ./android/gradlew -p android assembleDebug
+    ./android/gradlew -p android assembleDebug {{gradle_args}}
 
     apk="android/app/build/outputs/apk/debug/app-debug.apk"
     if [[ ! -f "$apk" ]]; then

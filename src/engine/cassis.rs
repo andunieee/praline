@@ -133,13 +133,17 @@ pub(crate) fn cassis_network(mint_url: &str) -> Option<NetworkId> {
     (back.trim_end_matches('/') == mint_url.trim_end_matches('/')).then_some(id)
 }
 
-/// The nostr relays routes are read from, until the user picks their own.
-pub const DEFAULT_RELAYS: &[&str] = &[
-    "wss://nos.lol",
-    "wss://relay.ditto.pub",
-    "wss://relay.primal.net",
-    "wss://nostr.wine",
-];
+/// The nostr relays routes are read from, until the user picks their own: the public ones for
+/// test money, a paid one for real sats.
+pub const DEFAULT_RELAYS: &[&str] = if super::TEST_MONEY {
+    &[
+        "wss://nos.lol",
+        "wss://relay.ditto.pub",
+        "wss://relay.primal.net",
+    ]
+} else {
+    &["wss://nostr.wine"]
+};
 
 const RELAYS_KEY: &str = "setting/relays";
 
