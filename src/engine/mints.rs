@@ -705,6 +705,26 @@ impl Engine {
         .await
     }
 
+    /// What a token holds, to be shown before it is redeemed.
+    pub async fn inspect_token(&self, token: &str) -> Result<TokenPreview, String> {
+        let parsed = parse_token(token)?;
+        if parsed.unit().is_some_and(|unit| unit != CurrencyUnit::Sat) {
+            return Err("this token is not in sats".into());
+        }
+        let mint_url = parsed.mint_url().map_err(|e| e.to_string())?.to_string();
+        let amount_sat = u64::from(parsed.value().map_err(|e| e.to_string())?);
+        let known = self.mints().await?.into_iter().find(|m| m.url == mint_url);
+        Ok(TokenPreview {
+            mint_title: known
+                .as_ref()
+                .map_or_else(|| host_of(&mint_url), MintSummary::title),
+            known: known.is_some(),
+            mint_url,
+            amount_sat,
+            memo: parsed.memo().clone().filter(|m| !m.is_empty()),
+        })
+    }
+
     /// Redeem a token, adding its mint if the wallet does not know it. Returns the mint's URL and
     /// the sats received.
     ///
@@ -712,8 +732,8 @@ impl Engine {
     /// locktime has passed, it is refunded with the wallet's refund key, and the receive is tied
     /// to the Cassis payment that funded it.
     pub async fn receive_token(&self, token: &str) -> Result<(String, u64), String> {
-        let token = token.trim().to_owned();
-        let parsed = Token::from_str(&token).map_err(|e| format!("not a cashu token: {e}"))?;
+        let parsed = parse_token(token)?;
+        let token = bare_token(token).to_owned();
         let url = parsed.mint_url().map_err(|e| e.to_string())?.to_string();
         let known = self.mints().await?.iter().any(|m| m.url == url);
         if !known {
@@ -751,6 +771,31 @@ impl Engine {
             .await?;
         Ok((url, u64::from(received)))
     }
+}
+
+/// A token not redeemed yet, as it is shown to be confirmed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenPreview {
+    pub mint_url: String,
+    /// How the mint is called in lists: its host alone if the wallet does not know it.
+    pub mint_title: String,
+    /// Whether the mint is one of the wallet's. Ecash from an unknown mint may be worthless.
+    pub known: bool,
+    pub amount_sat: u64,
+    pub memo: Option<String>,
+}
+
+/// A token as written, without the `cashu:` scheme it may come with.
+fn bare_token(token: &str) -> &str {
+    let token = token.trim();
+    token
+        .get(..6)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("cashu:"))
+        .map_or(token, |_| token[6..].trim_start_matches('/'))
+}
+
+fn parse_token(token: &str) -> Result<Token, String> {
+    Token::from_str(bare_token(token)).map_err(|e| format!("not a cashu token: {e}"))
 }
 
 /// A deposit waiting for its Lightning invoice to be paid.

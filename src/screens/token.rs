@@ -1,9 +1,10 @@
 use freya::{clipboard::Clipboard, prelude::*, router::RouterContext};
 
 use crate::{
+    engine::TokenPreview,
     fmt,
     scan::{VIEWFINDER, Viewfinder},
-    screens::use_selected_mint,
+    screens::{sheet_card, use_selected_mint},
     ui::*,
 };
 
@@ -110,17 +111,17 @@ impl Component for SendTokenScreen {
     }
 }
 
-/// A token somebody gave: redeemed into the wallet.
+/// A token somebody gave: shown, then redeemed into the wallet if the user confirms.
 #[derive(PartialEq)]
 pub struct ReceiveTokenScreen;
 
 impl Component for ReceiveTokenScreen {
     fn render(&self) -> impl IntoElement {
         let engine = use_engine();
-        let refresh = use_refresh();
         let mut token = use_state(String::new);
         let mut busy = use_state(|| false);
-        let mut result = use_state(|| None::<Result<u64, String>>);
+        let mut error = use_state(|| None::<String>);
+        let mut pending = use_state(|| None::<PendingToken>);
 
         #[cfg(target_os = "android")]
         {
@@ -136,29 +137,30 @@ impl Component for ReceiveTokenScreen {
             });
         }
 
-        let redeem = move |_| {
+        let open = move |_| {
             let text = token.read().trim().to_owned();
             if text.is_empty() || busy() {
                 return;
             }
             busy.set(true);
-            result.set(None);
+            error.set(None);
             let engine = engine.clone();
             spawn(async move {
-                let outcome = engine.receive_token(&text).await.map(|(_, sats)| sats);
-                if outcome.is_ok() {
-                    token.set(String::new());
-                    bump(refresh);
+                match engine.inspect_token(&text).await {
+                    Ok(preview) => {
+                        token.set(String::new());
+                        pending.set(Some(PendingToken {
+                            token: text,
+                            preview,
+                        }));
+                    }
+                    Err(e) => error.set(Some(e)),
                 }
-                result.set(Some(outcome));
                 busy.set(false);
             });
         };
 
-        let outcome: Option<Element> = result.read().clone().map(|r| match r {
-            Ok(sats) => notice(format!("Received {}", fmt::sats(sats)), POSITIVE).into_element(),
-            Err(e) => notice(e, NEGATIVE).into_element(),
-        });
+        let outcome = error.read().clone().map(|e| notice(e, NEGATIVE));
 
         ScrollView::new()
             .width(Size::fill())
@@ -183,11 +185,121 @@ impl Component for ReceiveTokenScreen {
                     }))
                     .maybe_child(outcome)
                     .child(
-                        wide_button(if busy() { "Redeeming…" } else { "Redeem" })
+                        wide_button(if busy() { "Reading…" } else { "Redeem" })
                             .filled()
                             .enabled(!token.read().trim().is_empty() && !busy())
-                            .on_press(redeem),
+                            .on_press(open),
                     ),
             )
+            .maybe_child(pending.read().clone().map(|pending_token| {
+                overlay(sheet_card().child(RedeemCard {
+                    pending: pending_token,
+                    state: pending,
+                }))
+            }))
+    }
+}
+
+/// A token scanned or pasted, waiting for the user to redeem it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PendingToken {
+    pub token: String,
+    pub preview: TokenPreview,
+}
+
+/// What a token holds and where, and whether to redeem it: its proofs are swapped at its mint
+/// for new ones only the wallet knows. Closing it sets `state` to none.
+#[derive(PartialEq)]
+pub(crate) struct RedeemCard {
+    pub pending: PendingToken,
+    pub state: State<Option<PendingToken>>,
+}
+
+impl Component for RedeemCard {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let refresh = use_refresh();
+        let colors = palette();
+        let mut busy = use_state(|| false);
+        let mut result = use_state(|| None::<Result<u64, String>>);
+        let mut state = self.state;
+        let PendingToken { token, preview } = self.pending.clone();
+
+        let redeem = move |_| {
+            if busy() {
+                return;
+            }
+            busy.set(true);
+            let (engine, token) = (engine.clone(), token.clone());
+            spawn(async move {
+                let outcome = engine.receive_token(&token).await.map(|(_, sats)| sats);
+                if outcome.is_ok() {
+                    bump(refresh);
+                }
+                result.set(Some(outcome));
+                busy.set(false);
+            });
+        };
+
+        let card = rect()
+            .width(Size::fill())
+            .spacing(14.)
+            .child(
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text("Ecash token"),
+            )
+            .child(
+                label()
+                    .font_size(34.)
+                    .font_weight(FontWeight::BOLD)
+                    .text(fmt::sats(preview.amount_sat)),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .child(kv_row("Mint", preview.mint_title.clone()))
+                    .maybe_child(preview.memo.clone().map(|m| kv_row("Memo", m))),
+            );
+
+        if let Some(outcome) = result.read().clone() {
+            let redeemed = outcome.is_ok();
+            return card
+                .child(match outcome {
+                    Ok(sats) => notice(format!("Received {}", fmt::sats(sats)), POSITIVE),
+                    Err(e) => notice(e, NEGATIVE),
+                })
+                .child(
+                    wide_button(if redeemed { "Done" } else { "Close" })
+                        .outline()
+                        .on_press(move |_| state.set(None)),
+                )
+                .into_element();
+        }
+
+        card.maybe_child((!preview.known).then(|| {
+            notice(
+                format!(
+                    "{} is not one of your mints. Its ecash may be worthless: redeeming adds the \
+                     mint to the wallet and trusts it to honor these proofs.",
+                    preview.mint_url
+                ),
+                ACCENT,
+            )
+        }))
+        .child(action_rows(vec![
+            wide_button(if busy() { "Redeeming…" } else { "Redeem" })
+                .filled()
+                .enabled(!busy())
+                .on_press(redeem)
+                .into_element(),
+            wide_button("Not now")
+                .flat()
+                .enabled(!busy())
+                .on_press(move |_| state.set(None))
+                .into_element(),
+        ]))
+        .into_element()
     }
 }

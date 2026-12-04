@@ -82,6 +82,7 @@ impl Component for CameraFeed {
         let preview = use_hook(|| Preview {
             frame: State::create(None),
             error: State::create(None),
+            progress: State::create(None),
         });
         use_hook(move || scanner::start(preview));
         use_drop(move || scanner::stop_for(preview));
@@ -104,18 +105,59 @@ impl Component for CameraFeed {
                 )
                 .into_element();
         }
+        let progress = preview
+            .progress
+            .read()
+            .filter(|&(_, total)| total > 0)
+            .map(|(known, total)| parts_read(known, total));
         match preview.frame.read().clone() {
-            Some(frame) => image(frame)
-                .position(Position::new_absolute().top(0.).left(0.))
-                .width(Size::fill())
-                .height(Size::fill())
-                .aspect_ratio(AspectRatio::Max)
-                .image_cover(ImageCover::Center)
-                .sampling_mode(SamplingMode::Bilinear)
+            Some(frame) => fill
+                .child(
+                    image(frame)
+                        .width(Size::fill())
+                        .height(Size::fill())
+                        .aspect_ratio(AspectRatio::Max)
+                        .image_cover(ImageCover::Center)
+                        .sampling_mode(SamplingMode::Bilinear),
+                )
+                .maybe_child(progress)
                 .into_element(),
             None => fill.center().child(loading()).into_element(),
         }
     }
+}
+
+/// How much of an animated code was read, along the bottom of the viewfinder.
+#[cfg(target_os = "android")]
+fn parts_read(known: usize, total: usize) -> Rect {
+    let done = known.min(total) as f32 / total as f32;
+    rect()
+        .position(Position::new_absolute().bottom(0.).left(0.))
+        .width(Size::fill())
+        .padding((8., 24., 14., 24.))
+        .spacing(6.)
+        .background(Color::BLACK.with_a(140))
+        .cross_align(Alignment::center())
+        .child(
+            label()
+                .font_size(12.)
+                .color(Color::WHITE)
+                .text(format!("Animated code · {known}/{total}")),
+        )
+        .child(
+            rect()
+                .width(Size::fill())
+                .height(Size::px(4.))
+                .corner_radius(2.)
+                .background(Color::WHITE.with_a(60))
+                .child(
+                    rect()
+                        .width(Size::percent(done * 100.))
+                        .height(Size::fill())
+                        .corner_radius(2.)
+                        .background(ACCENT),
+                ),
+        )
 }
 
 fn corner(top: bool, left: bool) -> Rect {

@@ -4,14 +4,14 @@ use crate::{
     app::Route,
     fmt,
     scan::{VIEWFINDER, Viewfinder},
-    screens::{PayCard, Sheet, message_card, sheet_card},
+    screens::{PayCard, PendingToken, RedeemCard, Sheet, message_card, sheet_card},
     state::{FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
     ui::*,
 };
 
 /// What a scanned or pasted text is for.
 enum Scanned {
-    /// A cashu token to redeem.
+    /// A cashu token to redeem, maybe as a `cashu:` URI.
     Token(String),
     /// A Lightning invoice to pay out of a mint.
     Lightning(String),
@@ -60,6 +60,7 @@ impl Component for PayScreen {
         let mut busy = use_state(|| false);
         let mut message = use_state(|| None::<Result<String, String>>);
         let mut sheet = use_state(|| None::<Sheet>);
+        let mut redeem = use_state(|| None::<PendingToken>);
 
         let open = {
             let engine = engine.clone();
@@ -74,15 +75,16 @@ impl Component for PayScreen {
                         busy.set(true);
                         let engine = engine.clone();
                         spawn(async move {
-                            let outcome = engine.receive_token(&token).await;
-                            if outcome.is_ok() {
-                                bump(refresh);
-                            } else {
-                                rescan(from_scan);
+                            match engine.inspect_token(&token).await {
+                                Ok(preview) => {
+                                    input.set(String::new());
+                                    redeem.set(Some(PendingToken { token, preview }));
+                                }
+                                Err(e) => {
+                                    message.set(Some(Err(e)));
+                                    rescan(from_scan);
+                                }
                             }
-                            message.set(Some(
-                                outcome.map(|(_, sats)| format!("Received {}", fmt::sats(sats))),
-                            ));
                             busy.set(false);
                         });
                     }
@@ -179,9 +181,9 @@ impl Component for PayScreen {
                     open(contents, true);
                 }
             });
-            // A scanned invoice opens a sheet: scan again once it is closed.
+            // A scanned invoice or token opens a sheet: scan again once it is closed.
             use_side_effect(move || {
-                if sheet.read().is_none() {
+                if sheet.read().is_none() && redeem.read().is_none() {
                     crate::scanner::resume();
                 }
             });
@@ -324,6 +326,12 @@ impl Component for PayScreen {
                 Sheet::Message(result) => overlay(message_card(sheet_card(), &result, sheet)),
                 // Only a page offers money.
                 Sheet::Receive { .. } => rect(),
+            }))
+            .maybe_child(redeem.read().clone().map(|pending| {
+                overlay(sheet_card().child(RedeemCard {
+                    pending,
+                    state: redeem,
+                }))
             }))
     }
 }

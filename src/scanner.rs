@@ -5,6 +5,9 @@
 //! thread looks for a QR code in the latest one. The contents of the first code found go to the UI
 //! as a `State<Option<String>>`, and the camera pauses. If the code leads nowhere, the screen calls
 //! [`resume`] to start scanning again.
+//!
+//! The parts of an animated code are put together while the camera runs, and only the whole text
+//! goes to the UI; meanwhile the feed shows how much of it was read.
 
 use std::{
     cell::Cell,
@@ -29,6 +32,7 @@ use winit::platform::android::activity::AndroidApp;
 
 use crate::{
     android::post_to_ui,
+    animated::{Assembled, Assembler},
     qr::{Frame, Luma, decode, upright},
 };
 
@@ -43,6 +47,8 @@ static FOUND: AtomicBool = AtomicBool::new(false);
 /// The last code delivered. It is ignored until a frame without a code shows it has left the
 /// view, so a code that led nowhere is not handled over and over.
 static LAST: Mutex<Option<String>> = Mutex::new(None);
+/// The animated code being read, made on first use.
+static ASSEMBLER: Mutex<Option<Assembler>> = Mutex::new(None);
 /// Frames for the decoder thread. It holds one: when it is busy, newer frames skip decoding.
 static DECODER: OnceLock<SyncSender<Luma>> = OnceLock::new();
 
@@ -56,6 +62,8 @@ thread_local! {
 pub struct Preview {
     pub frame: State<Option<ImageHandle>>,
     pub error: State<Option<String>>,
+    /// The parts of an animated code read so far, and how many it has.
+    pub progress: State<Option<(usize, usize)>>,
 }
 
 /// Returns the state that receives scanned QR contents, if any.
@@ -70,12 +78,14 @@ pub fn start(preview: Preview) {
     PREVIEW.with(|cell| cell.set(Some(preview)));
     FOUND.store(false, Ordering::SeqCst);
     LAST.lock().unwrap().take();
+    forget_parts();
     call_activity(jni_str!("startCamera"));
 }
 
 /// Starts the camera again after a scanned code led nowhere, if it is still shown.
 pub fn resume() {
     if PREVIEW.with(Cell::get).is_some() && FOUND.swap(false, Ordering::SeqCst) {
+        forget_parts();
         call_activity(jni_str!("startCamera"));
     }
 }
@@ -98,6 +108,22 @@ pub fn stop_for(preview: Preview) {
     }
 }
 
+/// Starts reading animated codes afresh.
+fn forget_parts() {
+    if let Some(assembler) = ASSEMBLER.lock().unwrap().as_mut() {
+        assembler.reset();
+    }
+    set_progress(None);
+}
+
+fn set_progress(progress: Option<(usize, usize)>) {
+    if let Some(mut preview) = PREVIEW.with(Cell::get)
+        && *preview.progress.peek() != progress
+    {
+        preview.progress.set(progress);
+    }
+}
+
 fn call_activity(method: &'static JNIStr) {
     let Some(app) = GlobalContexts::get().try_get_context::<AndroidApp>() else {
         return;
@@ -115,6 +141,7 @@ fn deliver(contents: String) {
 
     post_to_ui(move |_| {
         pause();
+        set_progress(None);
         RESULT.with(|cell| {
             if let Some(mut state) = cell.get() {
                 PENDING.lock().unwrap().take();
@@ -166,8 +193,23 @@ fn decode_frames(frames: Receiver<Luma>) {
         if FOUND.load(Ordering::SeqCst) {
             continue;
         }
-        match decode(&luma) {
-            Some(contents) => {
+        let assembled = decode(&luma).map(|contents| {
+            ASSEMBLER
+                .lock()
+                .unwrap()
+                .get_or_insert_default()
+                .receive(contents)
+        });
+        match assembled {
+            Some(Assembled::Part { known, total }) => {
+                post_to_ui(move |_| {
+                    // Found meanwhile: the camera is paused and the progress cleared.
+                    if !FOUND.load(Ordering::SeqCst) {
+                        set_progress(Some((known, total)));
+                    }
+                });
+            }
+            Some(Assembled::Text(contents)) => {
                 // The same code is still in view after it was handled: wait until it leaves.
                 if LAST.lock().unwrap().as_deref() == Some(contents.as_str()) {
                     continue;

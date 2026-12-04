@@ -27,7 +27,7 @@ use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
 pub use mints::{
-    DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, Withdrawal,
+    DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, TokenPreview, Withdrawal,
 };
 pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
