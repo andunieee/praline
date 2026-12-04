@@ -1,7 +1,7 @@
 use freya::prelude::*;
 
 use crate::{
-    engine::{DEFAULT_RELAYS, normalize_relay},
+    engine::{Currency, DEFAULT_RELAYS, normalize_relay},
     ui::*,
 };
 
@@ -17,6 +17,11 @@ impl Component for SettingsScreen {
             move || engine.relays().join(", ")
         });
         let mut relay_message = use_state(|| None::<Result<String, String>>);
+        let mut currency = use_state({
+            let engine = engine.clone();
+            move || engine.currency()
+        });
+        let mut currency_error = use_state(|| None::<String>);
 
         let phrase = if show_phrase() {
             engine.recovery_phrase()
@@ -33,6 +38,40 @@ impl Component for SettingsScreen {
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
                     .spacing(20.)
+                    .child(section(
+                        "Fiat currency",
+                        rect()
+                            .width(Size::fill())
+                            .padding((12., 0.))
+                            .spacing(10.)
+                            .child(label().font_size(13.).color(palette().text_secondary).text(
+                                "Amounts to request can be typed in it, and payers can pay in it.",
+                            ))
+                            .child(
+                                rect()
+                                    .horizontal()
+                                    .content(Content::wrap_spacing(8.))
+                                    .spacing(8.)
+                                    .children(Currency::ALL.map(|option| {
+                                        let engine = engine.clone();
+                                        Chip::new()
+                                            .cursor(CursorIcon::Pointer)
+                                            .selected(currency() == option)
+                                            .on_press(move |_| match engine.set_currency(option) {
+                                                Ok(()) => {
+                                                    currency.set(option);
+                                                    currency_error.set(None);
+                                                }
+                                                Err(e) => currency_error.set(Some(e)),
+                                            })
+                                            .child(option.code())
+                                            .into_element()
+                                    })),
+                            )
+                            .maybe_child(
+                                currency_error.read().clone().map(|e| notice(e, NEGATIVE)),
+                            ),
+                    ))
                     .child(section(
                         "Cassis routes source",
                         rect()

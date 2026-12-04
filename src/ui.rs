@@ -9,8 +9,9 @@ use qrcode::{QrCode, render::svg};
 use crate::{
     animated,
     app::Route,
-    engine::{Engine, TxKind, TxStatus, TxView, token_proofs},
+    engine::{Currency, Engine, TxKind, TxStatus, TxView, token_proofs},
     fmt,
+    keypad::{self, Key, Unit},
     state::{Refresh, SelectedTx},
 };
 
@@ -516,31 +517,28 @@ pub fn action_rows(actions: Vec<Element>) -> Rect {
         }))
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Key {
-    Digit(u64),
-    Clear,
-    Backspace,
-}
-
-const KEYPAD: [[Key; 3]; 4] = [
-    [Key::Digit(1), Key::Digit(2), Key::Digit(3)],
-    [Key::Digit(4), Key::Digit(5), Key::Digit(6)],
-    [Key::Digit(7), Key::Digit(8), Key::Digit(9)],
-    [Key::Clear, Key::Digit(0), Key::Backspace],
-];
-
-const MAX_DIGITS: usize = 10;
-
 /// The amount in sats, typed on a keypad: the soft keyboard of Android is too limited to type
-/// into fields there.
+/// into fields there. What the keys do is [`keypad::press`], which the payment portal's page uses
+/// too.
 #[derive(PartialEq)]
 pub struct AmountKeypad {
     pub amount: State<u64>,
     pub presets: &'static [u64],
-    /// Whether `0` means the payer chooses the amount: the display says so instead of showing `0`,
-    /// and offers to set it back to `0`.
+    /// Whether nothing typed means the payer chooses the amount: the display says so instead of
+    /// showing `0`, and offers to clear what was typed.
     pub variable: bool,
+    /// When given, the amount can be typed in fiat instead.
+    pub fiat: Option<FiatAmount>,
+}
+
+/// An amount of fiat typed on the [`AmountKeypad`] instead of sats.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FiatAmount {
+    pub currency: Currency,
+    /// What was typed, see [`keypad::press`].
+    pub text: State<String>,
+    /// Whether the keypad types in fiat.
+    pub on: State<bool>,
 }
 
 impl Component for AmountKeypad {
@@ -548,16 +546,37 @@ impl Component for AmountKeypad {
         let mut amount = self.amount;
         let colors = palette();
         let value = amount();
-        let choosing = self.variable && value == 0;
-        let press_key = move |key: Key| {
-            let current = amount();
-            let next = match key {
-                Key::Digit(d) if current.to_string().len() < MAX_DIGITS => current * 10 + d,
-                Key::Clear => 0,
-                Key::Backspace => current / 10,
-                _ => current,
-            };
-            amount.set_if_modified(next);
+        let in_fiat = self.fiat.filter(|fiat| (fiat.on)());
+        let unit = in_fiat.map_or(Unit::Sats, |fiat| Unit::Fiat(fiat.currency));
+        let text = match in_fiat {
+            Some(fiat) => fiat.text.read().clone(),
+            None if value == 0 => String::new(),
+            None => value.to_string(),
+        };
+        let choosing = self.variable && text.is_empty();
+        let fiat = self.fiat;
+        let press_key = move |key: Key| match fiat.filter(|fiat| (fiat.on)()) {
+            Some(mut fiat) => {
+                let current = fiat.text.read().clone();
+                if let Some(next) = keypad::press(&current, key, Unit::Fiat(fiat.currency)) {
+                    fiat.text.set(next);
+                }
+            }
+            None => {
+                let current = match amount() {
+                    0 => String::new(),
+                    sats => sats.to_string(),
+                };
+                if let Some(next) = keypad::press(&current, key, Unit::Sats) {
+                    amount.set_if_modified(keypad::sats(&next));
+                }
+            }
+        };
+        let link = |text: String| {
+            rect()
+                .padding((4., 8.))
+                .cursor(CursorIcon::Pointer)
+                .child(label().font_size(13.).color(ACCENT).text(text))
         };
 
         rect()
@@ -573,7 +592,7 @@ impl Component for AmountKeypad {
                         label()
                             .font_size(44.)
                             .font_weight(FontWeight::BOLD)
-                            .color(if value == 0 && !choosing {
+                            .color(if text.is_empty() && !choosing {
                                 colors.text_placeholder
                             } else {
                                 colors.text_primary
@@ -581,22 +600,31 @@ impl Component for AmountKeypad {
                             .text(if choosing {
                                 "Any amount".to_owned()
                             } else {
-                                fmt::sats(value)
+                                keypad::shown(&text, unit)
                             }),
                     )
-                    .maybe_child((self.variable && !choosing).then(|| {
+                    .child(
                         rect()
-                            .padding((4., 8.))
-                            .cursor(CursorIcon::Pointer)
-                            .on_press(move |_| amount.set(0))
-                            .child(
-                                label()
-                                    .font_size(13.)
-                                    .color(ACCENT)
-                                    .text("Allow any amount"),
-                            )
-                    }))
-                    .maybe_child((!self.presets.is_empty()).then(|| {
+                            .horizontal()
+                            .spacing(8.)
+                            .maybe_child(fiat.map(|fiat| {
+                                let mut on = fiat.on;
+                                link(match in_fiat {
+                                    Some(_) => "Type in sats".to_owned(),
+                                    None => format!("Type in {}", fiat.currency),
+                                })
+                                .on_press(move |_| on.toggle())
+                            }))
+                            .maybe_child((self.variable && !choosing).then(|| {
+                                link("Allow any amount".to_owned()).on_press(move |_| {
+                                    amount.set(0);
+                                    if let Some(mut fiat) = fiat {
+                                        fiat.text.set(String::new());
+                                    }
+                                })
+                            })),
+                    )
+                    .maybe_child((!self.presets.is_empty() && in_fiat.is_none()).then(|| {
                         rect()
                             .horizontal()
                             .content(Content::wrap_spacing(8.))
@@ -614,7 +642,7 @@ impl Component for AmountKeypad {
                 rect()
                     .width(Size::fill())
                     .spacing(8.)
-                    .children(KEYPAD.map(|row| {
+                    .children(keypad::rows(unit).map(|row| {
                         rect()
                             .horizontal()
                             .width(Size::fill())
@@ -637,17 +665,12 @@ fn keypad_button(key: Key, mut on_press: impl FnMut(Key) + 'static) -> Rect {
         .cursor(CursorIcon::Pointer)
         .on_press(move |_| on_press(key))
         .child(match key {
-            Key::Digit(d) => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text(d.to_string())
-                .into_element(),
-            Key::Clear => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text("C")
-                .into_element(),
             Key::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
+            key => label()
+                .font_size(22.)
+                .font_weight(FontWeight::BOLD)
+                .text(key.label())
+                .into_element(),
         })
 }
 
@@ -689,6 +712,7 @@ impl Component for TxRow {
         // Who it was with, under the title unless the title already says it.
         let peer = tx.peer.clone().filter(|p| p != tx.title());
         let mut details: Vec<String> = peer.into_iter().collect();
+        details.extend(tx.note.as_ref().map(|note| format!("“{note}”")));
         details.push(fmt::relative(tx.at));
         let mint = self
             .show_mint

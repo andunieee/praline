@@ -109,6 +109,7 @@ impl Component for OnchainWithdrawScreen {
                     amount,
                     presets: PRESETS,
                     variable: false,
+                    fiat: None,
                 })
                 .child(
                     wide_button(if busy() {

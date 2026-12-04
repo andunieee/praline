@@ -56,6 +56,7 @@ impl Component for SendTokenScreen {
                     amount,
                     presets: &[],
                     variable: false,
+                    fiat: None,
                 })
                 .child(
                     wide_button(if busy() {

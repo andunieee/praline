@@ -6,15 +6,24 @@
 //! record of the links it made and a printed one keeps working:
 //!
 //! - `mint`: the host of the mint the invoice is payable at;
-//! - `amount` (sats): the *simple* flow, where the payer gets the invoice as soon as it connects,
-//!   with no page at all. Without it the flow is *custom amount*: the page only asks the payer how
-//!   much, then sends the invoice for that;
+//! - `amount`: the *simple* flow, where the payer gets the invoice as soon as it connects, with no
+//!   page at all. The link is single use (the `mode` of its metadata), so scanning it again goes
+//!   back to the same flow instead of starting another. Without it the flow is *custom amount*:
+//!   the page asks the payer how much on a keypad, then sends the invoice for that;
+//! - `currency` (optional): with `amount`, the fiat currency it is in, turned into sats at the
+//!   price of the moment the invoice is made; without it `amount` is in sats. Without `amount`,
+//!   the fiat currency the payer may type the amount in instead of sats;
+//! - `fiat=1` (optional): without `amount`, the keypad starts in `currency`;
 //! - `description` (optional): the invoice's description;
 //! - `request` (optional): names the receive screen that made the link, so it can tell when one of
 //!   the invoices issued for it is paid.
 //!
 //! A payer can change the parameters of a link, but all that gets them is an invoice for what they
 //! asked for: what was received is what the invoices say, never what the link said.
+//!
+//! The page's keypad is the app's own: each key is an action the portal answers with
+//! [`crate::keypad::press`], and the amount it shows is drawn again. The payer may leave a note
+//! with the payment, which comes back with it in the invoice's metadata.
 //!
 //! The invoices note the iroh key of the wallet that asked for them, so the page of the custom
 //! amount flow can list what that wallet paid before: a Praline payer reaches each server from a
@@ -40,15 +49,19 @@ use iroh::{
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{
-    Engine, PaymentNotes,
+    Currency, Engine, PaymentNotes,
     cassis::cassis_network,
     mints::host_of,
+    price::sats_at,
     store::{CassisStatus, CassisTx, CassisTxHash},
 };
+use crate::keypad::{self, Key, Unit};
 
 const ALPN: &[u8] = b"cassis-order";
 /// What the portal calls itself, to the payer.
 const NAME: &str = "Praline";
+/// The longest note a payer may leave, in characters.
+const MAX_NOTE_CHARS: usize = 280;
 
 /// An invoice the portal issued for a link of the receive screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,11 +78,35 @@ pub struct ReceiveLink {
     pub request: String,
 }
 
+/// How much a link asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Amount {
+    Sats(u64),
+    /// An amount of fiat, turned into sats when the invoice is made.
+    Fiat(f64, Currency),
+}
+
+impl Amount {
+    /// The `amount` and `currency` parameters of a link.
+    fn params(self) -> (String, Option<Currency>) {
+        match self {
+            Amount::Sats(sats) => (sats.to_string(), None),
+            Amount::Fiat(value, currency) => {
+                (format!("{value:.0$}", currency.decimals()), Some(currency))
+            }
+        }
+    }
+}
+
 /// What a link asks for, from the parameters of the `hello`.
 struct Ask {
     /// The mints its invoices can be paid at.
     mint_urls: Vec<String>,
-    amount_sat: Option<u64>,
+    amount: Option<Amount>,
+    /// Without an amount, the fiat currency the payer may type it in.
+    currency: Option<Currency>,
+    /// Without an amount, whether the keypad starts in `currency`.
+    in_fiat: bool,
     description: Option<String>,
     request: Option<String>,
 }
@@ -85,14 +122,62 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// An amount as the payer typed it: a number input may send a number or a string.
-fn amount_of(value: Option<&hypereffect::Value>) -> Option<u64> {
-    match value? {
-        hypereffect::Value::Number(n) => n.as_u64(),
-        hypereffect::Value::String(s) => s.trim().parse().ok(),
-        _ => None,
+/// What a link asks for, read from its parameters, payable at those of `mints` it names.
+fn read_ask(params: &HashMap<String, String>, mints: &[String]) -> Result<Ask, String> {
+    const INVALID: &str = "this link asks for no valid amount";
+    let hosts: Vec<&str> = params
+        .get("mint")
+        .ok_or("this link names no mint")?
+        .split(',')
+        .collect();
+    let mint_urls: Vec<String> = mints
+        .iter()
+        .filter(|url| cassis_network(url).is_some() && hosts.contains(&host_of(url).as_str()))
+        .cloned()
+        .collect();
+    if mint_urls.is_empty() {
+        return Err("this wallet no longer receives at the mints of this link".into());
     }
-    .filter(|sats| *sats > 0)
+    let currency = match params.get("currency") {
+        Some(code) => Some(
+            Currency::from_code(code)
+                .ok_or("this link asks for a currency the wallet does not know")?,
+        ),
+        None => None,
+    };
+    let amount = match (params.get("amount"), currency) {
+        (Some(amount), None) => Some(Amount::Sats(
+            amount
+                .parse()
+                .ok()
+                .filter(|sats| *sats > 0)
+                .ok_or(INVALID)?,
+        )),
+        (Some(amount), Some(currency)) => Some(Amount::Fiat(
+            amount
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.)
+                .ok_or(INVALID)?,
+            currency,
+        )),
+        (None, _) => None,
+    };
+    let typed_in = currency.filter(|_| amount.is_none());
+    Ok(Ask {
+        mint_urls,
+        amount,
+        currency: typed_in,
+        in_fiat: typed_in.is_some() && params.get("fiat").is_some_and(|v| v == "1"),
+        description: params.get("description").filter(|d| !d.is_empty()).cloned(),
+        request: params.get("request").filter(|r| !r.is_empty()).cloned(),
+    })
+}
+
+/// The note the payer typed, if any.
+fn note_of(value: Option<&hypereffect::Value>) -> Option<String> {
+    let note = value?.as_str()?.trim();
+    (!note.is_empty()).then(|| note.chars().take(MAX_NOTE_CHARS).collect())
 }
 
 impl Engine {
@@ -135,6 +220,9 @@ impl Engine {
             send,
             page: None,
             watcher: None,
+            typed: String::new(),
+            unit: Unit::Sats,
+            price: None,
         };
         if let Err(error) = flow.run(recv).await {
             tracing::warn!("portal flow ended: {error}");
@@ -142,12 +230,15 @@ impl Engine {
         connection.close(0u32.into(), b"done");
     }
 
-    /// A link to the portal asking for `amount_sat` (or for what the payer chooses, if `None`)
-    /// at any of the mints at `mint_urls`, which the link names by their hosts, comma-separated.
+    /// A link to the portal asking for `amount` (or for what the payer chooses, if `None`, in sats
+    /// or in `currency`, which the keypad starts in if `in_fiat`) at any of the mints at
+    /// `mint_urls`, which the link names by their hosts, comma-separated.
     pub async fn receive_link(
         &self,
         mint_urls: &[String],
-        amount_sat: Option<u64>,
+        amount: Option<Amount>,
+        currency: Currency,
+        in_fiat: bool,
         description: Option<String>,
     ) -> Result<ReceiveLink, String> {
         if mint_urls.is_empty() {
@@ -172,8 +263,20 @@ impl Engine {
                 uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
             }
             uri.push_str(&format!("#name={}&mint={}", encode(NAME), hosts.join(",")));
-            if let Some(sats) = amount_sat {
-                uri.push_str(&format!("&amount={sats}"));
+            match amount {
+                Some(amount) => {
+                    let (amount, currency) = amount.params();
+                    uri.push_str(&format!("&amount={amount}"));
+                    if let Some(currency) = currency {
+                        uri.push_str(&format!("&currency={currency}"));
+                    }
+                }
+                None => {
+                    uri.push_str(&format!("&currency={currency}"));
+                    if in_fiat {
+                        uri.push_str("&fiat=1");
+                    }
+                }
             }
             if let Some(description) = &description {
                 uri.push_str(&format!("&description={}", encode(description)));
@@ -193,42 +296,6 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Read what a link asks for. Of its mints, those still ours and on Cassis are kept: at least
-    /// one must be.
-    fn ask(&self, params: &HashMap<String, String>) -> Result<Ask, String> {
-        let hosts: Vec<&str> = params
-            .get("mint")
-            .ok_or("this link names no mint")?
-            .split(',')
-            .collect();
-        let mint_urls: Vec<String> = self
-            .0
-            .cassis_mints()
-            .iter()
-            .filter(|url| cassis_network(url).is_some() && hosts.contains(&host_of(url).as_str()))
-            .cloned()
-            .collect();
-        if mint_urls.is_empty() {
-            return Err("this wallet no longer receives at the mints of this link".into());
-        }
-        let amount_sat = match params.get("amount") {
-            Some(amount) => Some(
-                amount
-                    .parse()
-                    .ok()
-                    .filter(|sats| *sats > 0)
-                    .ok_or("this link asks for no valid amount")?,
-            ),
-            None => None,
-        };
-        Ok(Ask {
-            mint_urls,
-            amount_sat,
-            description: params.get("description").filter(|d| !d.is_empty()).cloned(),
-            request: params.get("request").filter(|r| !r.is_empty()).cloned(),
-        })
-    }
-
     /// What the wallet with the iroh key `payer` paid on the portal, newest first.
     fn payments_from(&self, payer: &str) -> Vec<CassisTx> {
         let db = &self.0.db;
@@ -245,13 +312,28 @@ impl Engine {
         payments
     }
 
-    /// Issue the invoice the wallet `payer` asked for on a link, and file it under the link's
-    /// request.
+    /// The sats `amount` stands for at the price of the moment.
+    async fn sats_for(&self, amount: Amount) -> Result<u64, String> {
+        match amount {
+            Amount::Sats(sats) => Ok(sats),
+            Amount::Fiat(value, currency) => {
+                let price = self
+                    .price(currency)
+                    .await
+                    .map_err(|e| format!("No exchange rate right now: {e}"))?;
+                sats_at(value, price).ok_or_else(|| "This amount is less than a sat.".to_owned())
+            }
+        }
+    }
+
+    /// Issue the invoice the wallet `payer` asked for on a link, with the `note` it left, and file
+    /// it under the link's request.
     async fn link_invoice(
         &self,
         ask: &Ask,
         amount_sat: u64,
         payer: &str,
+        note: Option<String>,
     ) -> Result<Invoice, String> {
         let invoice = self
             .issue_invoice(
@@ -261,6 +343,7 @@ impl Engine {
                 PaymentNotes {
                     memo: ask.description.clone(),
                     payer: Some(payer.to_owned()),
+                    note,
                     ..PaymentNotes::default()
                 },
             )
@@ -300,6 +383,11 @@ struct PortalFlow {
     page: Option<vtree::Node>,
     /// Tells when the last invoice sent is paid.
     watcher: Option<tokio::task::JoinHandle<()>>,
+    /// The amount typed on the page's keypad, see [`keypad::press`].
+    typed: String,
+    unit: Unit,
+    /// The price of a bitcoin in the fiat the payer types in, once asked for.
+    price: Option<Result<f64, String>>,
 }
 
 impl Drop for PortalFlow {
@@ -332,7 +420,32 @@ impl PortalFlow {
     /// Draw the page of a custom amount flow, with what the payer paid before.
     async fn show(&mut self, ask: &Ask, status: &Status) -> Result<(), String> {
         let payments = self.engine.payments_from(&self.payer);
-        self.redraw(page(ask, status, &payments)).await
+        let in_sats = match (self.unit, &self.price) {
+            (Unit::Sats, _) => None,
+            (Unit::Fiat(currency), Some(Ok(price))) => Some(
+                sats_at(keypad::fiat(&self.typed, currency), *price)
+                    .map_or(String::new(), |sats| {
+                        format!("≈ {}", crate::fmt::sats(sats))
+                    }),
+            ),
+            (Unit::Fiat(_), Some(Err(error))) => {
+                Some(format!("No exchange rate right now: {error}"))
+            }
+            (Unit::Fiat(_), None) => Some("Fetching the exchange rate…".to_owned()),
+        };
+        let typed = Typed {
+            text: &self.typed,
+            unit: self.unit,
+            in_sats,
+        };
+        self.redraw(page(ask, &typed, status, &payments)).await
+    }
+
+    /// Learn the price of a bitcoin in the fiat the payer types in, again if it may be old.
+    async fn fetch_price(&mut self) {
+        if let Unit::Fiat(currency) = self.unit {
+            self.price = Some(self.engine.price(currency).await);
+        }
     }
 
     async fn send_invoice(&mut self, invoice: &Invoice, memo: Option<&str>) -> Result<(), String> {
@@ -359,33 +472,52 @@ impl PortalFlow {
                 },
                 None => return Ok(()),
             };
-        let ask = self.engine.ask(&params);
+        let mints: Vec<String> = self.engine.0.cassis_mints().iter().cloned().collect();
+        let ask = read_ask(&params, &mints);
         let mut metadata = Metadata::new().name(NAME);
-        if let Some(description) = ask.as_ref().ok().and_then(|a| a.description.as_deref()) {
-            metadata = metadata.description(description);
+        if let Ok(ask) = &ask {
+            if let Some(description) = &ask.description {
+                metadata = metadata.description(description);
+            }
+            // An amount set is paid once.
+            if ask.amount.is_some() {
+                metadata = metadata.extra("mode", "single_use");
+            }
         }
         self.send(ServerMessage::from(metadata).to_line()).await?;
 
         let ask = match ask {
             Ok(ask) => ask,
-            Err(error) => {
-                self.redraw(column("page").child(notice("status").variant("failure").text(error)))
-                    .await?;
-                return self.drain(&mut lines).await;
-            }
+            Err(error) => return self.fail(error, &mut lines).await,
         };
-        match ask.amount_sat {
+        match ask.amount {
             // Simple: the invoice straight away, and no page.
-            Some(sats) => {
-                let invoice = self.engine.link_invoice(&ask, sats, &self.payer).await?;
-                self.send_invoice(&invoice, ask.description.as_deref())
-                    .await?;
-                self.drain(&mut lines).await
+            Some(amount) => {
+                let invoice = match self.engine.sats_for(amount).await {
+                    Ok(sats) => {
+                        self.engine
+                            .link_invoice(&ask, sats, &self.payer, None)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                match invoice {
+                    Ok(invoice) => {
+                        self.send_invoice(&invoice, ask.description.as_deref())
+                            .await?;
+                        self.drain(&mut lines).await
+                    }
+                    Err(error) => self.fail(error, &mut lines).await,
+                }
             }
             // Custom amount: ask how much, then send the invoice for it.
             None => {
                 let (paid_tx, mut paid_rx) = tokio::sync::mpsc::unbounded_channel();
-                self.send(ServerMessage::signal(json!({"pay": {"amount": ""}})).to_line())
+                if let (Some(currency), true) = (ask.currency, ask.in_fiat) {
+                    self.unit = Unit::Fiat(currency);
+                    self.fetch_price().await;
+                }
+                self.send(ServerMessage::signal(json!({"pay": {"note": ""}})).to_line())
                     .await?;
                 self.show(&ask, &Status::None).await?;
                 loop {
@@ -400,12 +532,24 @@ impl PortalFlow {
                         }
                         // The payment shows at the top of the list.
                         Some(()) = paid_rx.recv() => {
+                            self.typed.clear();
                             self.show(&ask, &Status::None).await?;
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Show the payer why the link cannot be paid, and wait for it to leave.
+    async fn fail(
+        &mut self,
+        error: String,
+        lines: &mut tokio::io::Lines<BufReader<RecvStream>>,
+    ) -> Result<(), String> {
+        self.redraw(column("page").child(notice("status").variant("failure").text(error)))
+            .await?;
+        self.drain(lines).await
     }
 
     /// Read what the payer sends until it closes the flow: nothing more is asked of it.
@@ -427,16 +571,64 @@ impl PortalFlow {
         action: Action,
         paid: &tokio::sync::mpsc::UnboundedSender<()>,
     ) -> Result<(), String> {
-        if action.name != "continue" {
-            tracing::debug!("portal: unknown action {}", action.name);
-            return Ok(());
+        match action.name.as_str() {
+            "key" => {
+                let key = action
+                    .payload_as::<String>()
+                    .and_then(|k| Key::from_name(&k));
+                match key.and_then(|key| keypad::press(&self.typed, key, self.unit)) {
+                    Some(typed) => {
+                        self.typed = typed;
+                        self.show(ask, &Status::None).await
+                    }
+                    None => Ok(()),
+                }
+            }
+            "unit" => {
+                let Some(currency) = ask.currency else {
+                    return Ok(());
+                };
+                self.unit = match self.unit {
+                    Unit::Sats => Unit::Fiat(currency),
+                    Unit::Fiat(_) => Unit::Sats,
+                };
+                self.typed.clear();
+                self.fetch_price().await;
+                self.show(ask, &Status::None).await
+            }
+            "continue" => self.pay(ask, &action, paid).await,
+            name => {
+                tracing::debug!("portal: unknown action {name}");
+                Ok(())
+            }
         }
-        let Some(sats) = amount_of(action.signal("pay.amount")) else {
-            return self
-                .show(ask, &Status::Error("Type how many sats to pay.".into()))
-                .await;
+    }
+
+    /// Send the invoice for what the payer typed.
+    async fn pay(
+        &mut self,
+        ask: &Ask,
+        action: &Action,
+        paid: &tokio::sync::mpsc::UnboundedSender<()>,
+    ) -> Result<(), String> {
+        let amount = match self.unit {
+            Unit::Sats => Some(Amount::Sats(keypad::sats(&self.typed)))
+                .filter(|_| keypad::sats(&self.typed) > 0),
+            Unit::Fiat(currency) => {
+                let value = keypad::fiat(&self.typed, currency);
+                (value > 0.).then_some(Amount::Fiat(value, currency))
+            }
         };
-        let invoice = match self.engine.link_invoice(ask, sats, &self.payer).await {
+        let Some(amount) = amount else {
+            let hint = format!("Type how much to pay, in {}.", self.unit.code());
+            return self.show(ask, &Status::Error(hint)).await;
+        };
+        let sats = match self.engine.sats_for(amount).await {
+            Ok(sats) => sats,
+            Err(error) => return self.show(ask, &Status::Error(error)).await,
+        };
+        let note = note_of(action.signal("pay.note"));
+        let invoice = match self.engine.link_invoice(ask, sats, &self.payer, note).await {
             Ok(invoice) => invoice,
             Err(error) => return self.show(ask, &Status::Error(error)).await,
         };
@@ -466,8 +658,16 @@ impl PortalFlow {
     }
 }
 
+/// The amount on the page's keypad.
+struct Typed<'a> {
+    text: &'a str,
+    unit: Unit,
+    /// In fiat, what it is in sats, or why that is not known.
+    in_sats: Option<String>,
+}
+
 /// The page of a custom amount flow, with the `payments` the payer made before.
-fn page(ask: &Ask, status: &Status, payments: &[CassisTx]) -> vtree::Node {
+fn page(ask: &Ask, typed: &Typed, status: &Status, payments: &[CassisTx]) -> vtree::Node {
     let status = match status {
         Status::None => None,
         Status::Error(error) => Some(notice("status").variant("failure").text(error.as_str())),
@@ -477,6 +677,15 @@ fn page(ask: &Ask, status: &Status, payments: &[CassisTx]) -> vtree::Node {
                 .text(format!("Pay the invoice for {sats} sats in your wallet.")),
         ),
     };
+    let unit_switch = ask.currency.map(|currency| {
+        button("unit")
+            .variant("plain")
+            .label(match typed.unit {
+                Unit::Sats => format!("Pay in {currency}"),
+                Unit::Fiat(_) => "Pay in sats".to_owned(),
+            })
+            .on_press(Handler::action("unit"))
+    });
     column("page")
         .child(text("title").variant("h1").text(format!("Pay {NAME}")))
         .children(
@@ -485,11 +694,28 @@ fn page(ask: &Ask, status: &Status, payments: &[CassisTx]) -> vtree::Node {
                 .map(|d| text("description").text(d)),
         )
         .child(
-            input("amount")
-                .variant("number")
-                .label("Amount (sats)")
-                .placeholder("1000")
-                .bind("pay.amount"),
+            column("typed")
+                .set("align", "center")
+                .set("gap", "small")
+                .child(
+                    text("amount")
+                        .variant("h1")
+                        .text(keypad::shown(typed.text, typed.unit)),
+                )
+                .children(
+                    typed
+                        .in_sats
+                        .clone()
+                        .map(|hint| text("in-sats").variant("caption").text(hint)),
+                )
+                .children(unit_switch),
+        )
+        .child(keys(typed.unit))
+        .child(
+            input("note")
+                .label("Note (optional)")
+                .placeholder("A word for the payee")
+                .bind("pay.note"),
         )
         .children(status)
         .child(
@@ -499,6 +725,21 @@ fn page(ask: &Ask, status: &Status, payments: &[CassisTx]) -> vtree::Node {
                 .on_press(Handler::action("continue")),
         )
         .children((!payments.is_empty()).then(|| history(payments)))
+}
+
+/// The keypad, the app's own: each key tells the portal it was pressed.
+fn keys(unit: Unit) -> vtree::Node {
+    column("keypad")
+        .set("gap", "small")
+        .children(keypad::rows(unit).into_iter().enumerate().map(|(i, keys)| {
+            row(format!("keys-{i}"))
+                .set("justify", "center")
+                .children(keys.map(|key| {
+                    button(format!("key-{}", key.name()))
+                        .label(key.label())
+                        .on_press(Handler::action("key").payload(key.name()))
+                }))
+        }))
 }
 
 /// The list of what the payer paid before.
@@ -522,14 +763,66 @@ fn history(payments: &[CassisTx]) -> vtree::Node {
 mod tests {
     use super::*;
 
+    const MINT: &str = "https://mint.example";
+
+    fn params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn ask(pairs: &[(&str, &str)]) -> Result<Ask, String> {
+        let mut pairs = pairs.to_vec();
+        pairs.push(("mint", "mint.example"));
+        read_ask(&params(&pairs), &[MINT.to_owned()])
+    }
+
     #[test]
-    fn reads_typed_amounts() {
-        assert_eq!(amount_of(Some(&json!(21))), Some(21));
-        assert_eq!(amount_of(Some(&json!(" 1000 "))), Some(1000));
-        assert_eq!(amount_of(Some(&json!(0))), None);
-        assert_eq!(amount_of(Some(&json!("-3"))), None);
-        assert_eq!(amount_of(Some(&json!("lots"))), None);
-        assert_eq!(amount_of(None), None);
+    fn reads_links() {
+        assert!(read_ask(&params(&[]), &[MINT.to_owned()]).is_err());
+        let sats = ask(&[("amount", "21"), ("description", "")]).unwrap();
+        assert_eq!(sats.amount, Some(Amount::Sats(21)));
+        assert_eq!(sats.description, None);
+        assert!(ask(&[("amount", "0")]).is_err());
+
+        let fiat = ask(&[("amount", "12.50"), ("currency", "eur")]).unwrap();
+        assert_eq!(fiat.amount, Some(Amount::Fiat(12.5, Currency::Eur)));
+        assert_eq!(fiat.currency, None);
+        assert!(ask(&[("amount", "1"), ("currency", "XYZ")]).is_err());
+        assert!(ask(&[("amount", "-1"), ("currency", "USD")]).is_err());
+
+        let open = ask(&[("currency", "usd"), ("fiat", "1")]).unwrap();
+        assert_eq!(open.amount, None);
+        assert_eq!(open.currency, Some(Currency::Usd));
+        assert!(open.in_fiat);
+        assert!(!ask(&[]).unwrap().in_fiat);
+        assert!(!ask(&[("fiat", "1")]).unwrap().in_fiat);
+    }
+
+    #[test]
+    fn writes_amounts() {
+        assert_eq!(Amount::Sats(21).params(), ("21".into(), None));
+        assert_eq!(
+            Amount::Fiat(12.5, Currency::Usd).params(),
+            ("12.50".into(), Some(Currency::Usd))
+        );
+        assert_eq!(
+            Amount::Fiat(1500., Currency::Jpy).params(),
+            ("1500".into(), Some(Currency::Jpy))
+        );
+    }
+
+    #[test]
+    fn reads_notes() {
+        assert_eq!(note_of(Some(&json!("  hi  "))), Some("hi".into()));
+        assert_eq!(note_of(Some(&json!(" "))), None);
+        assert_eq!(note_of(Some(&json!(3))), None);
+        let long = "é".repeat(MAX_NOTE_CHARS + 10);
+        assert_eq!(
+            note_of(Some(&json!(long))).unwrap().chars().count(),
+            MAX_NOTE_CHARS
+        );
     }
 
     #[test]

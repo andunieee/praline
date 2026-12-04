@@ -1,5 +1,7 @@
 //! Numbers and dates, as the screens show them.
 
+use crate::engine::Currency;
+
 pub fn group_thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -18,6 +20,41 @@ pub fn sats(n: u64) -> String {
 
 pub fn signed_sats(n: u64, incoming: bool) -> String {
     format!("{}{}", if incoming { "+" } else { "-" }, sats(n))
+}
+
+/// An amount of fiat, e.g. `$12.50`.
+pub fn fiat(value: f64, currency: Currency) -> String {
+    let whole = value.abs().trunc() as u64;
+    let cents = ((value.abs().fract() * 100.).round() as u64).min(99);
+    let sign = if value < 0. { "-" } else { "" };
+    if currency.decimals() == 0 {
+        format!("{sign}{}{}", currency.symbol(), group_thousands(whole))
+    } else {
+        format!(
+            "{sign}{}{}.{cents:02}",
+            currency.symbol(),
+            group_thousands(whole)
+        )
+    }
+}
+
+/// Typed fiat, with up to two decimals (none for yen), `.` or `,` before them. Empty input is
+/// zero.
+pub fn parse_fiat(text: &str, currency: Currency) -> Option<f64> {
+    if text.is_empty() {
+        return Some(0.);
+    }
+    let (whole, fraction) = text.split_once(['.', ',']).unwrap_or((text, ""));
+    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if fraction.len() > currency.decimals() || !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    format!("{}.{fraction}", if whole.is_empty() { "0" } else { whole })
+        .parse()
+        .ok()
 }
 
 /// `2026-11-16 14:03`, in UTC.
@@ -110,6 +147,27 @@ pub fn short(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_fiat() {
+        assert_eq!(parse_fiat("", Currency::Usd), Some(0.));
+        assert_eq!(parse_fiat("12", Currency::Usd), Some(12.));
+        assert_eq!(parse_fiat("12.5", Currency::Eur), Some(12.5));
+        assert_eq!(parse_fiat("12,50", Currency::Eur), Some(12.5));
+        assert_eq!(parse_fiat(".5", Currency::Usd), Some(0.5));
+        assert_eq!(parse_fiat("1.234", Currency::Usd), None);
+        assert_eq!(parse_fiat("1.5", Currency::Jpy), None);
+        assert_eq!(parse_fiat("1500", Currency::Jpy), Some(1500.));
+        assert_eq!(parse_fiat("-1", Currency::Usd), None);
+        assert_eq!(parse_fiat(".", Currency::Usd), None);
+        assert_eq!(parse_fiat("1e3", Currency::Usd), None);
+    }
+
+    #[test]
+    fn formats_fiat() {
+        assert_eq!(fiat(1234.5, Currency::Usd), "$1,234.50");
+        assert_eq!(fiat(1500., Currency::Jpy), "¥1,500");
+    }
 
     #[test]
     fn formats() {

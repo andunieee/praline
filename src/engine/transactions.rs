@@ -139,6 +139,8 @@ pub struct TxView {
     pub description: String,
     /// The user's own label for it.
     pub label: Option<String>,
+    /// The note the payer left with an incoming payment, on the portal's page.
+    pub note: Option<String>,
     /// Who a Cassis payment was with, see [`Peers`].
     pub peer: Option<String>,
     /// Their icon, when the COP session it was made in has one to show.
@@ -160,6 +162,7 @@ impl TxView {
         let fields = [
             Some(self.description.as_str()),
             self.label.as_deref(),
+            self.note.as_deref(),
             self.peer.as_deref(),
             Some(&self.mint_name),
             Some(&self.mint_url),
@@ -244,6 +247,17 @@ fn labels(db: &Db) -> Result<HashMap<String, String>, String> {
         .collect())
 }
 
+/// The notes payers left, by payment hash.
+fn notes(db: &Db) -> Result<HashMap<String, String>, String> {
+    Ok(db
+        .payment_notes()
+        .all()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|n| (n.payment_hash.0, n.note))
+        .collect())
+}
+
 /// A token sent and not claimed yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SentToken {
@@ -310,6 +324,7 @@ fn cdk_view(t: &Transaction) -> TxView {
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| fallback.to_owned()),
         label: None,
+        note: None,
         peer: None,
         icon: None,
         at: t.timestamp,
@@ -347,6 +362,7 @@ fn deposit_view(quote: &MintQuote, record: Option<&DepositRecord>) -> TxView {
         fee_sat: 0,
         description,
         label: None,
+        note: None,
         peer: None,
         icon: None,
         at: record.map_or(quote.updated_at, |r| r.created_at),
@@ -372,6 +388,7 @@ fn cassis_view(t: &CassisTx, peers: &Peers) -> TxView {
         fee_sat: t.fee_sat,
         description,
         label: None,
+        note: None,
         peer,
         icon,
         at: t.at,
@@ -436,9 +453,10 @@ impl Engine {
                     })
                     .map(|q| deposit_view(q, engine.deposit_record(&q.id).as_ref())),
             );
-            let labels = labels(&engine.0.db)?;
+            let (labels, notes) = (labels(&engine.0.db)?, notes(&engine.0.db)?);
             for view in &mut views {
                 view.label = labels.get(&view.id).cloned();
+                view.note = notes.get(&view.id).cloned();
             }
             views.sort_by_key(|v| std::cmp::Reverse(v.at));
             Ok(views)
@@ -450,6 +468,7 @@ impl Engine {
     pub async fn transaction(&self, id: &str) -> Result<TxDetail, String> {
         let mut detail = self.transaction_found(id).await?;
         detail.view.label = labels(&self.0.db)?.remove(id);
+        detail.view.note = notes(&self.0.db)?.remove(id);
         Ok(detail)
     }
 
@@ -729,6 +748,7 @@ mod tests {
             fee_sat: 2,
             description: "Two slices".into(),
             label: Some("Lunch".into()),
+            note: Some("Extra cheese".into()),
             peer: Some("Luigi's".into()),
             icon: None,
             at: 0,
@@ -736,6 +756,7 @@ mod tests {
         };
         assert!(tx.matches(""));
         assert!(tx.matches("luigi lunch"));
+        assert!(tx.matches("cheese"));
         assert!(tx.matches("SLICES mint.example"));
         assert!(tx.matches("1,500"));
         assert!(tx.matches("cassis sent pending"));

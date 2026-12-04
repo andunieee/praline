@@ -115,6 +115,8 @@ pub struct PaymentNotes {
     pub cop_session: Option<String>,
     /// When issuing an invoice on the portal, the iroh key of the wallet that asked for it.
     pub payer: Option<String>,
+    /// When issuing an invoice on the portal, the note the payer left with it.
+    pub note: Option<String>,
 }
 
 /// An invoice that was paid.
@@ -554,6 +556,7 @@ impl Engine {
                     peer: notes.peer,
                     session: notes.cop_session,
                     payer: notes.payer,
+                    note: notes.note,
                 },
             )?;
             // Nothing of the invoice is kept: the metadata brings it back with the payment.

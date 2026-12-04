@@ -1,7 +1,7 @@
 //! Cassis invoices the wallet keeps no record of.
 //!
 //! What an invoice needs to be paid is in its metadata: a version byte, a random nonce, the amount,
-//! the expiry and the memo, peer, COP session and portal payer of the history. The preimage is an HMAC of those bytes under the
+//! the expiry and the memo, peer, COP session, portal payer and payer's note of the history. The preimage is an HMAC of those bytes under the
 //! wallet's static secret, so the payment hash commits to all of it, and no one but this wallet can
 //! work the preimage out. When a PREPARE or COMMIT brings the metadata back the wallet derives the
 //! preimage again and checks it against the payment hash, which is all it takes to know the invoice
@@ -23,8 +23,8 @@ use super::{
     Inner,
     cassis::cassis_network,
     store::{
-        CassisDirection, CassisTx, CassisTxHash, CopSessionId, PortalPayment, PortalPaymentHash,
-        unix_now,
+        CassisDirection, CassisTx, CassisTxHash, CopSessionId, PaymentNote, PaymentNoteHash,
+        PortalPayment, PortalPaymentHash, unix_now,
     },
 };
 
@@ -56,6 +56,9 @@ struct Notes {
     /// The iroh key of the wallet that asked the portal for the invoice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     payer: Option<String>,
+    /// The note the payer left on the portal's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
 }
 
 /// The terms of an invoice, as its metadata carries them.
@@ -67,6 +70,7 @@ pub(crate) struct Terms {
     pub peer: Option<String>,
     pub session: Option<String>,
     pub payer: Option<String>,
+    pub note: Option<String>,
 }
 
 fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
@@ -80,11 +84,13 @@ fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
         peer: terms.peer,
         session: terms.session,
         payer: terms.payer,
+        note: terms.note,
     };
     if notes.memo.is_some()
         || notes.peer.is_some()
         || notes.session.is_some()
         || notes.payer.is_some()
+        || notes.note.is_some()
     {
         bytes.extend(serde_json::to_vec(&notes).map_err(|e| e.to_string())?);
     }
@@ -108,6 +114,7 @@ fn decode(bytes: &[u8]) -> Option<Terms> {
         peer: notes.peer,
         session: notes.session,
         payer: notes.payer,
+        note: notes.note,
     })
 }
 
@@ -223,6 +230,12 @@ impl Releaser {
                 payer: payer.clone(),
             });
         }
+        if let Some(note) = &terms.note {
+            let _ = inner.db.payment_notes().upsert(&PaymentNote {
+                payment_hash: PaymentNoteHash(commit.payment_hash.to_string()),
+                note: note.clone(),
+            });
+        }
     }
 }
 
@@ -248,6 +261,7 @@ mod tests {
             peer: Some("Café".into()),
             session: Some("c2Vzc2lvbg".into()),
             payer: Some("ab".repeat(32)),
+            note: Some("Keep the change".into()),
         }
     }
 
@@ -271,6 +285,7 @@ mod tests {
             peer: None,
             session: None,
             payer: None,
+            note: None,
             ..terms(later())
         };
         let (metadata, preimage) = issue(&SECRET, terms.clone()).unwrap();

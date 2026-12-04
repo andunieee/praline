@@ -120,6 +120,16 @@ pub mod schema {
         pub payer: String,
     }
 
+    /// The note the payer left with an incoming payment, on the portal's page.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PaymentNote {
+        /// The hex payment hash of the [`CassisTx`].
+        #[id(String)]
+        pub payment_hash: PaymentNoteHash,
+        pub note: String,
+    }
+
     /// A server whose reusable `cop://` page was opened, or that was added by hand: a contact once
     /// kept, a suggestion until then. It keeps what the server says of itself next to what the
     /// user calls it instead, so either can be shown.

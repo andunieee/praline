@@ -169,6 +169,9 @@ fn details(
             peer.clone(),
         ));
     }
+    if let Some(note) = &tx.note {
+        rows.push(kv_row("Note from the payer", note.clone()));
+    }
     if let (Some(expires_at), TxStatus::Pending | TxStatus::LikelyFailed) =
         (detail.expires_at, tx.status)
     {

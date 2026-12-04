@@ -61,6 +61,7 @@ impl Component for DepositScreen {
                     amount,
                     presets: PRESETS,
                     variable: false,
+                    fiat: None,
                 })
                 .child(
                     wide_button("Create invoice")

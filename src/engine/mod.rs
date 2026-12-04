@@ -11,6 +11,7 @@ mod htlc;
 mod invoice;
 mod mints;
 mod portal;
+mod price;
 mod proofs;
 pub mod store;
 mod transactions;
@@ -31,7 +32,8 @@ pub use mints::{
     DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, TokenPreview,
     Withdrawal, token_proofs,
 };
-pub use portal::ReceiveLink;
+pub use portal::{Amount, ReceiveLink};
+pub use price::{Currency, sats_at};
 pub use proofs::{LockedProofView, ProofView};
 pub use transactions::{SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
 
@@ -340,7 +342,7 @@ mod tests {
     }
 
     /// One fresh wallet pays another through the links of its portal: a simple one, then one
-    /// whose page asks for the amount. Both are funded at the test mint.
+    /// whose page asks for the amount, typed on its keypad, and takes a note. Both are funded at the test mint.
     #[test]
     #[ignore = "needs the network"]
     fn portal_smoke() {
@@ -362,12 +364,16 @@ mod tests {
             .unwrap();
         wait_for_deposit(&payer, &payer_mint, &deposit.quote_id);
 
-        // Pay the first invoice the link's flow sends, doing `act` to the page until it does.
-        let pay_link = |amount: Option<u64>, act: &dyn Fn(&mut CopSession)| -> u64 {
+        // Pay the first invoice the link's flow sends, doing `act` to the page until it does. The
+        // payment hash of the invoice paid is kept in `received`.
+        let received = std::cell::Cell::new(None::<String>);
+        let pay_link = |amount: Option<Amount>, act: &dyn Fn(&mut CopSession)| -> u64 {
             let link = payee
                 .run_blocking(payee.receive_link(
                     std::slice::from_ref(&payee_mint),
                     amount,
+                    Currency::Usd,
+                    false,
                     Some("A test".into()),
                 ))
                 .expect("link");
@@ -412,6 +418,7 @@ mod tests {
                             == Some(store::CassisStatus::Done)
                     });
                 if let Some(invoice) = paid {
+                    received.set(Some(invoice.payment_hash));
                     return invoice.amount_sat;
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -419,16 +426,22 @@ mod tests {
             panic!("the payee never got the payment");
         };
 
-        assert_eq!(pay_link(Some(21), &|_| {}), 21);
+        assert_eq!(pay_link(Some(Amount::Sats(21)), &|_| {}), 21);
+        // The payer types on the page's keypad, and leaves a note.
         let asked = std::cell::Cell::new(false);
-        let received = pay_link(None, &|session| {
+        let sats = pay_link(None, &|session| {
             if !asked.get() && find(&session.tree(), "continue") {
-                session.write("pay.amount", "13".into());
+                session.act("key-1", "onPress");
+                session.act("key-3", "onPress");
+                session.write("pay.note", "Thanks!".into());
                 session.act("continue", "onPress");
                 asked.set(true);
             }
         });
-        assert_eq!(received, 13);
+        assert_eq!(sats, 13);
+        let hash = received.take().unwrap();
+        let detail = payee.run_blocking(payee.transaction(&hash)).unwrap();
+        assert_eq!(detail.view.note.as_deref(), Some("Thanks!"));
         let _ = std::fs::remove_dir_all(payee_dir);
         let _ = std::fs::remove_dir_all(payer_dir);
     }
@@ -559,6 +572,7 @@ mod tests {
                     peer: Some("demo".into()),
                     cop_session: Some(session.session().to_owned()),
                     payer: None,
+                    note: None,
                 },
             ))
             .expect("invoice");
