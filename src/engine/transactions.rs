@@ -115,6 +115,17 @@ pub enum TxStatus {
     Failed,
 }
 
+impl TxStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            TxStatus::Pending => "Pending",
+            TxStatus::LikelyFailed => "Likely failed",
+            TxStatus::Done => "Done",
+            TxStatus::Failed => "Failed",
+        }
+    }
+}
+
 /// A transaction, as the lists show it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TxView {
@@ -140,6 +151,37 @@ impl TxView {
     /// What it is called in lists: the user's label, else its description.
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.description)
+    }
+
+    /// Whether a search for `query` finds it: each of its words in any of what it shows or keeps,
+    /// ignoring case.
+    pub fn matches(&self, query: &str) -> bool {
+        let amount = crate::fmt::sats(self.amount_sat);
+        let fields = [
+            Some(self.description.as_str()),
+            self.label.as_deref(),
+            self.peer.as_deref(),
+            Some(&self.mint_name),
+            Some(&self.mint_url),
+            Some(self.kind.label()),
+            Some(self.status.label()),
+            Some(&amount),
+            Some(&self.id),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .chain([
+            self.amount_sat.to_string(),
+            self.fee_sat.to_string(),
+            crate::fmt::relative_and_when(self.at),
+        ])
+        .map(|field| field.to_lowercase())
+        .collect::<Vec<_>>();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|word| fields.iter().any(|field| field.contains(word)))
     }
 }
 
@@ -674,6 +716,31 @@ mod tests {
             metadata: HashMap::from([("s".to_owned(), metadata)]),
             contacts: contact.map(|c| (c.uri.0.clone(), c)).into_iter().collect(),
         }
+    }
+
+    #[test]
+    fn a_search_finds_each_word_in_any_field() {
+        let tx = TxView {
+            id: "cassis:ab".into(),
+            kind: TxKind::CassisSent,
+            mint_url: "https://mint.example".into(),
+            mint_name: "mint.example".into(),
+            amount_sat: 1500,
+            fee_sat: 2,
+            description: "Two slices".into(),
+            label: Some("Lunch".into()),
+            peer: Some("Luigi's".into()),
+            icon: None,
+            at: 0,
+            status: TxStatus::Pending,
+        };
+        assert!(tx.matches(""));
+        assert!(tx.matches("luigi lunch"));
+        assert!(tx.matches("SLICES mint.example"));
+        assert!(tx.matches("1,500"));
+        assert!(tx.matches("cassis sent pending"));
+        assert!(tx.matches("1970"));
+        assert!(!tx.matches("luigi coffee"));
     }
 
     #[test]

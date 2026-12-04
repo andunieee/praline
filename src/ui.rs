@@ -113,6 +113,7 @@ pub fn page_header(title: impl Into<String>, back: bool) -> Rect {
     rect()
         .horizontal()
         .width(Size::fill())
+        .content(Content::flex())
         .padding((14., 16., 10., 16.))
         .spacing(8.)
         .cross_align(Alignment::center())
@@ -688,10 +689,10 @@ impl Component for TxRow {
         // Who it was with, under the title unless the title already says it.
         let peer = tx.peer.clone().filter(|p| p != tx.title());
         let mut details: Vec<String> = peer.into_iter().collect();
-        if self.show_mint {
-            details.push(tx.mint_name.clone());
-        }
         details.push(fmt::relative(tx.at));
+        let mint = self
+            .show_mint
+            .then(|| pill(tx.mint_name.clone(), colors.text_secondary));
         // Someone's: their picture, unless it failed and the failure is what to see.
         let badge = match (&tx.peer, tx.status) {
             (Some(peer), status) if status != TxStatus::Failed => {
@@ -741,7 +742,8 @@ impl Component for TxRow {
                                         .text(tx.kind.label()),
                                 ),
                             )
-                            .maybe_child(status),
+                            .maybe_child(status)
+                            .maybe_child(mint),
                     )
                     .child(
                         label()
@@ -772,9 +774,8 @@ impl Component for TxRow {
 /// What a transaction that is not done shows next to its kind.
 pub fn tx_status_pill(status: TxStatus) -> Option<Rect> {
     match status {
-        TxStatus::Pending => Some(pill("Pending", ACCENT)),
-        TxStatus::LikelyFailed => Some(pill("Likely failed", ACCENT)),
-        TxStatus::Failed => Some(pill("Failed", NEGATIVE)),
+        TxStatus::Pending | TxStatus::LikelyFailed => Some(pill(status.label(), ACCENT)),
+        TxStatus::Failed => Some(pill(status.label(), NEGATIVE)),
         TxStatus::Done => None,
     }
 }

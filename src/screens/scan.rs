@@ -357,7 +357,7 @@ impl Component for ScanScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Scan", false))
+            .child(page_header("Pay & Request", false))
             .child(
                 rect()
                     .width(Size::fill())

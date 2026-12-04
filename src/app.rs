@@ -208,7 +208,7 @@ pub fn app() -> impl IntoElement {
 #[rustfmt::skip]
 pub enum Route {
     #[layout(Shell)]
-        #[route("/", HomeScreen)]
+        #[route("/mints", HomeScreen)]
         Home,
         #[route("/mint", MintScreen)]
         Mint,
@@ -224,7 +224,7 @@ pub enum Route {
         SendToken,
         #[route("/mint/receive", ReceiveTokenScreen)]
         ReceiveToken,
-        #[route("/transactions", TransactionsScreen)]
+        #[route("/", TransactionsScreen)]
         Transactions,
         #[route("/transaction", TransactionScreen)]
         Transaction,
@@ -254,9 +254,9 @@ impl Component for Shell {
         let pan = crate::insets::use_keyboard_pan(insets);
 
         let tabs = [
-            NavTab::new(Route::Scan, "Scan", lucide::scan_line, wide),
-            NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
+            NavTab::new(Route::Scan, "Pay & Request", lucide::scan_line, wide),
+            NavTab::new(Route::Home, "Mints", lucide::landmark, wide),
             NavTab::new(Route::Settings, "Settings", lucide::settings, wide),
         ];
         let edge = |side: BorderWidth| {
