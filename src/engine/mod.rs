@@ -35,7 +35,9 @@ pub use mints::{
 pub use portal::{Amount, ReceiveLink};
 pub use price::{Currency, sats_at};
 pub use proofs::{LockedProofView, ProofView};
-pub use transactions::{SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
+pub use transactions::{
+    ClaimedToken, SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row,
+};
 
 /// Whether this is the build for test money (`--features test-money`): it takes the mints of
 /// testnets, signet, regtest and fake backends, and refuses those of real sats. The other build
@@ -67,6 +69,14 @@ struct Inner {
     link_invoices: Mutex<HashMap<String, Vec<portal::LinkInvoice>>>,
     /// Told when the wallet changed on its own, see [`Engine::changes`].
     changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    /// When each sent token not claimed yet was last asked about, by transaction, see
+    /// [`Engine::check_sent_tokens`].
+    token_checks: Mutex<HashMap<String, u64>>,
+    /// Told of each sent token found claimed, see [`Engine::claimed_tokens`].
+    claimed: (
+        async_channel::Sender<ClaimedToken>,
+        async_channel::Receiver<ClaimedToken>,
+    ),
 }
 
 impl Inner {
@@ -80,6 +90,10 @@ impl Inner {
 
     fn link_invoices(&self) -> MutexGuard<'_, HashMap<String, Vec<portal::LinkInvoice>>> {
         self.link_invoices.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn token_checks(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.token_checks.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -139,6 +153,8 @@ impl Engine {
             link_invoices: Mutex::default(),
             // One is enough: what changed is read again whole.
             changes: async_channel::bounded(1),
+            token_checks: Mutex::default(),
+            claimed: async_channel::bounded(16),
         }));
         engine
             .0
@@ -214,8 +230,8 @@ impl Engine {
         let _ = self.0.changes.0.try_send(());
     }
 
-    /// Housekeeping that goes on while the app is open: Cassis payments settling, paid deposits
-    /// being claimed, withdrawals under way settling.
+    /// Housekeeping that goes on while the app is open: Cassis payments settling, sent tokens
+    /// being claimed, paid deposits being claimed, withdrawals under way settling.
     fn spawn_upkeep(&self) {
         let engine = self.clone();
         self.0.runtime.spawn(async move {
@@ -240,6 +256,7 @@ impl Engine {
 
     async fn upkeep(&self) {
         self.reconcile_cassis().await;
+        self.check_sent_tokens().await;
     }
 
     /// Clear what receives that never reached their mint left behind, see

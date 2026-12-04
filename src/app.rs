@@ -1,10 +1,11 @@
 use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
-    engine::Engine,
+    engine::{ClaimedToken, Engine},
+    fmt,
     screens::*,
     state::{AddingContact, PendingFlow, PendingInvoice, Refresh, SelectedMint, SelectedTx},
-    ui::{ACCENT, NEGATIVE, bump, icon, notice, palette},
+    ui::{ACCENT, NEGATIVE, POSITIVE, bump, icon, icon_badge, notice, palette, use_engine},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
@@ -14,6 +15,13 @@ const BOTTOM_INSET: f32 = if cfg!(target_os = "android") { 0. } else { 6. };
 /// The window width from which the tabs become a sidebar.
 const SIDEBAR_FROM: f32 = 720.;
 const SIDEBAR_WIDTH: f32 = 200.;
+
+/// How long a toast stays up.
+const TOAST_DURATION: std::time::Duration = std::time::Duration::from_secs(6);
+/// How far a toast is swiped, sideways or up, to put it away.
+const TOAST_SWIPE: f64 = 80.;
+/// How far a press moves before it is a swipe rather than a tap.
+const TOAST_SLOP: f64 = 6.;
 
 /// Text on the accent: white or the light background on it are too faint to read.
 const ON_ACCENT: Color = Color::from_rgb(33, 22, 16);
@@ -315,7 +323,8 @@ impl Component for Shell {
             .width(if wide { Size::flex(1.) } else { Size::fill() })
             .height(if wide { Size::fill() } else { Size::flex(1.) })
             .offset_y(-pan)
-            .child(Outlet::<Route>::new());
+            .child(Outlet::<Route>::new())
+            .child(ClaimToast);
 
         let root = rect()
             .native_router()
@@ -330,6 +339,143 @@ impl Component for Shell {
         } else {
             root.child(outlet).child(nav)
         }
+    }
+}
+
+/// A toast for each sent token found claimed, whatever screen is open: a tap on it opens the
+/// transaction, a swipe sideways or up puts it away.
+#[derive(PartialEq)]
+struct ClaimToast;
+
+impl Component for ClaimToast {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let mut selected = use_consume::<SelectedTx>().0;
+        // The token shown, with a count so that a later one keeps its own time up.
+        let mut shown = use_state(|| None::<(u64, ClaimedToken)>);
+        // Where a press on the toast started, while it lasts, and how far it has moved since.
+        let mut pressed = use_state(|| None::<CursorPoint>);
+        let mut moved = use_state(|| (0f64, 0f64));
+        // Whether the last press moved far enough to be a swipe, so its release is no tap.
+        let mut swiped = use_state(|| false);
+        use_hook(move || {
+            let claimed = engine.claimed_tokens();
+            spawn(async move {
+                let mut count = 0;
+                while let Ok(token) = claimed.recv().await {
+                    count += 1;
+                    shown.set(Some((count, token)));
+                    spawn(async move {
+                        async_io::Timer::after(TOAST_DURATION).await;
+                        // Not while it is held: it goes once let go, unless swiped back.
+                        while pressed.peek().is_some() {
+                            async_io::Timer::after(std::time::Duration::from_millis(200)).await;
+                        }
+                        if shown.peek().as_ref().is_some_and(|(n, _)| *n == count) {
+                            shown.set(None);
+                        }
+                    });
+                }
+            })
+        });
+
+        let Some((_, token)) = shown.read().clone() else {
+            return rect().into_element();
+        };
+        let colors = palette();
+        // Sideways either way, or up: down would only pull it over the screen.
+        let (dx, dy) = moved();
+        let dy = dy.min(0.);
+        let away = (dx.abs().max(-dy) / (TOAST_SWIPE * 2.)).min(1.);
+        rect()
+            .layer(Layer::Overlay)
+            .position(Position::new_absolute().top(0.).left(0.))
+            .width(Size::fill())
+            .padding((12., 16.))
+            .offset_x(dx as f32)
+            .offset_y(dy as f32)
+            .opacity(1. - away as f32 * 0.7)
+            .on_pointer_down(move |e: Event<PointerEventData>| {
+                if e.data().is_primary() {
+                    pressed.set(Some(e.global_location()));
+                    moved.set((0., 0.));
+                    swiped.set(false);
+                }
+            })
+            .on_global_pointer_move(move |e: Event<PointerEventData>| {
+                if let Some(start) = pressed() {
+                    let at = e.global_location();
+                    let (dx, dy) = (at.x - start.x, at.y - start.y);
+                    if dx.hypot(dy) > TOAST_SLOP {
+                        swiped.set_if_modified(true);
+                    }
+                    moved.set((dx, dy));
+                }
+            })
+            .on_global_pointer_up(move |_| {
+                if pressed().is_none() {
+                    return;
+                }
+                pressed.set(None);
+                let (dx, dy) = moved();
+                if dx.abs() >= TOAST_SWIPE || dy <= -TOAST_SWIPE {
+                    shown.set(None);
+                }
+                moved.set((0., 0.));
+            })
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .cross_align(Alignment::center())
+                    .spacing(12.)
+                    .padding((12., 14.))
+                    .corner_radius(16.)
+                    .background(colors.surface_primary)
+                    .border(
+                        Border::new()
+                            .fill(colors.border)
+                            .width(1.)
+                            .alignment(BorderAlignment::Inner),
+                    )
+                    .shadow(Shadow::new().y(4.).blur(16.).color(Color::BLACK.with_a(60)))
+                    .cursor(CursorIcon::Pointer)
+                    .on_press(move |_| {
+                        if swiped() {
+                            return;
+                        }
+                        shown.set(None);
+                        selected.set(Some(token.id.clone()));
+                        let _ = RouterContext::get().push(Route::Transaction);
+                    })
+                    .child(icon_badge(
+                        lucide::check(),
+                        36.,
+                        POSITIVE,
+                        POSITIVE.with_a(40),
+                    ))
+                    .child(
+                        rect()
+                            .width(Size::flex(1.))
+                            .spacing(2.)
+                            .child(
+                                label().font_weight(FontWeight::BOLD).text(format!(
+                                    "Token of {} claimed",
+                                    fmt::sats(token.amount_sat)
+                                )),
+                            )
+                            .child(
+                                label()
+                                    .font_size(12.)
+                                    .color(colors.text_secondary)
+                                    .max_lines(1)
+                                    .text_overflow(TextOverflow::Ellipsis)
+                                    .text(format!("Its receiver took it at {}", token.mint_name)),
+                            ),
+                    ),
+            )
+            .into_element()
     }
 }
 

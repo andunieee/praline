@@ -20,7 +20,7 @@ use super::{
     proofs::LockedProofView,
     store::{
         CassisDirection, CassisStatus, CassisTx, CassisTxHash, Contact, CopSession, Db,
-        DepositRecord, RouteHop, SessionMetadata, TxLabel, TxLabelId,
+        DepositRecord, RouteHop, SessionMetadata, TxLabel, TxLabelId, unix_now,
     },
 };
 
@@ -256,6 +256,28 @@ fn notes(db: &Db) -> Result<HashMap<String, String>, String> {
         .into_iter()
         .map(|n| (n.payment_hash.0, n.note))
         .collect())
+}
+
+/// A sent token found claimed while no screen was asking about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClaimedToken {
+    /// The id of its transaction.
+    pub id: String,
+    pub amount_sat: u64,
+    /// The host of its mint.
+    pub mint_name: String,
+}
+
+/// How long to wait before asking the mint again whether a token sent `age` seconds ago was
+/// claimed: 10 s at first, growing as a power of the age so that it is 2 h at a day old and a
+/// day at a month old, where it stays. About 44 asks in the first day, most in the first hour,
+/// when a token is most likely claimed.
+fn token_check_interval(age: u64) -> u64 {
+    const FIRST: f64 = 10.;
+    const LONGEST: f64 = 24. * 3600.;
+    // 10 s · (age / 10 s)^K is 2 h at 24 h.
+    let k = (2. * 3600. / FIRST).ln() / (24. * 3600. / FIRST).ln();
+    (FIRST * (age as f64 / FIRST).max(1.).powf(k)).min(LONGEST) as u64
 }
 
 /// A token sent and not claimed yet.
@@ -591,6 +613,55 @@ impl Engine {
         .await
     }
 
+    /// The sent tokens found claimed by [`Engine::check_sent_tokens`], as they are.
+    pub fn claimed_tokens(&self) -> async_channel::Receiver<ClaimedToken> {
+        self.0.claimed.1.clone()
+    }
+
+    /// Asks the mints whether the sent tokens not claimed yet were, each when it is due, see
+    /// [`token_check_interval`]. When it was last asked is only kept while the app runs: once
+    /// opened again, each is asked about straight away.
+    pub(super) async fn check_sent_tokens(&self) {
+        let sent = match self
+            .0
+            .store
+            .list_transactions(None, Some(TransactionDirection::Outgoing), None)
+            .await
+        {
+            Ok(sent) => sent,
+            Err(e) => {
+                tracing::warn!("listing sent tokens: {e}");
+                return;
+            }
+        };
+        let now = unix_now();
+        for mut t in sent {
+            if t.status != TransactionStatus::Pending || cdk_view(&t).kind != TxKind::TokenSent {
+                continue;
+            }
+            let id = t.id().to_string();
+            let due = match self.0.token_checks().get(&id) {
+                Some(&last) => now >= last + token_check_interval(last.saturating_sub(t.timestamp)),
+                None => now >= t.timestamp + token_check_interval(0),
+            };
+            if !due {
+                continue;
+            }
+            self.0.token_checks().insert(id.clone(), now);
+            let view = cdk_view(&t);
+            self.check_sent_token(&mut t).await;
+            if t.status == TransactionStatus::Completed {
+                self.0.token_checks().remove(&id);
+                self.changed();
+                let _ = self.0.claimed.0.try_send(ClaimedToken {
+                    id,
+                    amount_sat: view.amount_sat,
+                    mint_name: view.mint_name,
+                });
+            }
+        }
+    }
+
     /// Asks the mint whether the token `t` sent was claimed, while it may not be: once it is,
     /// that is saved, and the mint is never asked again. Returns the token while it is not
     /// claimed, if its proofs are still known.
@@ -735,6 +806,21 @@ mod tests {
             metadata: HashMap::from([("s".to_owned(), metadata)]),
             contacts: contact.map(|c| (c.uri.0.clone(), c)).into_iter().collect(),
         }
+    }
+
+    #[test]
+    fn sent_tokens_are_asked_about_less_and_less() {
+        assert_eq!(token_check_interval(0), 10);
+        assert_eq!(token_check_interval(10), 10);
+        assert!((7150..=7250).contains(&token_check_interval(24 * 3600)));
+        assert_eq!(token_check_interval(60 * 24 * 3600), 24 * 3600);
+        // Asked about some 44 times in the first day.
+        let (mut age, mut asks) = (10, 0);
+        while age <= 24 * 3600 {
+            asks += 1;
+            age += token_check_interval(age);
+        }
+        assert!((40..=48).contains(&asks), "{asks}");
     }
 
     #[test]
