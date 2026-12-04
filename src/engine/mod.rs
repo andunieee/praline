@@ -32,7 +32,7 @@ pub use mints::{
 };
 pub use portal::ReceiveLink;
 pub use proofs::{LockedProofView, ProofView};
-pub use transactions::{TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
+pub use transactions::{SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row};
 
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]

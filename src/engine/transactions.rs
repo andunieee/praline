@@ -6,7 +6,7 @@ use std::{
 use cdk::{
     cdk_database::WalletDatabase,
     mint_url::MintUrl,
-    nuts::Proof,
+    nuts::{Proof, Proofs, State, Token},
     wallet::{
         MintQuote,
         types::{Transaction, TransactionDirection, TransactionId, TransactionStatus},
@@ -128,6 +128,16 @@ pub struct TxView {
     pub status: TxStatus,
 }
 
+/// A token sent and not claimed yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SentToken {
+    /// The whole token, to be given again.
+    pub token: String,
+    /// Whether it can be taken back into the wallet. Tokens sent before cdk kept sends as
+    /// sagas cannot, but can still be redeemed as any other token.
+    pub reclaimable: bool,
+}
+
 /// A transaction with everything the wallet knows of it, for its own screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TxDetail {
@@ -153,6 +163,8 @@ pub struct TxDetail {
     /// The amounts of the HTLC proofs a received payment claimed, biggest first. cdk swaps them
     /// for new proofs on receipt, so only their amounts are kept.
     pub claimed_proofs: Vec<u64>,
+    /// A token sent that the mint says is not claimed yet.
+    pub sent_token: Option<SentToken>,
     /// The ecash a Cassis payment moved in the cdk wallet, oldest first: the tokens it locked,
     /// claimed or took back by refund.
     pub cashu: Vec<TxView>,
@@ -365,6 +377,7 @@ impl Engine {
                     cop_session,
                     pending_htlcs,
                     claimed_proofs,
+                    sent_token: None,
                     cashu,
                 });
             }
@@ -394,6 +407,10 @@ impl Engine {
                     Err(error) => tracing::warn!("checking withdrawal {quote}: {error}"),
                 }
             }
+            let sent_token = match cdk_view(&t).kind {
+                TxKind::TokenSent => engine.check_sent_token(&mut t).await,
+                _ => None,
+            };
             Ok(TxDetail {
                 onchain: t.payment_method.as_ref().is_some_and(|m| m.is_onchain()),
                 view: cdk_view(&t),
@@ -407,8 +424,90 @@ impl Engine {
                 cop_session: None,
                 pending_htlcs: Vec::new(),
                 claimed_proofs: Vec::new(),
+                sent_token,
                 cashu: Vec::new(),
             })
+        })
+        .await
+    }
+
+    /// Asks the mint whether the token `t` sent was claimed, while it may not be: once it is,
+    /// that is saved, and the mint is never asked again. Returns the token while it is not
+    /// claimed, if its proofs are still known.
+    async fn check_sent_token(&self, t: &mut Transaction) -> Option<SentToken> {
+        if t.status != TransactionStatus::Pending {
+            return None;
+        }
+        let url = t.mint_url.to_string();
+        let wallet = self
+            .wallet(url.trim_end_matches('/'))
+            .inspect_err(|e| tracing::warn!("checking sent token {}: {e}", t.id()))
+            .ok()?;
+        let proofs: Proofs = self
+            .0
+            .store
+            .get_proofs_by_ys(t.ys.clone())
+            .await
+            .inspect_err(|e| tracing::warn!("sent token {}: {e}", t.id()))
+            .ok()?
+            .into_iter()
+            .map(|p| p.proof)
+            .collect();
+        let claimed = match t.saga_id {
+            Some(saga) => wallet.check_send_status(saga).await,
+            // The mint forgets nothing: proofs gone from the wallet were found spent before.
+            None if proofs.is_empty() => Ok(true),
+            None => wallet
+                .check_proofs_spent(proofs.clone())
+                .await
+                .map(|states| states.iter().all(|s| s.state == State::Spent)),
+        };
+        match claimed {
+            Ok(true) => {
+                t.status = TransactionStatus::Completed;
+                if let Err(e) = self.0.store.add_transaction(t.clone()).await {
+                    tracing::warn!("saving sent token {} as claimed: {e}", t.id());
+                }
+                return None;
+            }
+            Ok(false) => {}
+            // Shown as the wallet last knew of it, and asked again next time.
+            Err(e) => tracing::warn!("checking sent token {}: {e}", t.id()),
+        }
+        if proofs.is_empty() {
+            return None;
+        }
+        let token = Token::new(t.mint_url.clone(), proofs, t.memo.clone(), t.unit.clone());
+        Some(SentToken {
+            token: token.to_string(),
+            reclaimable: t.saga_id.is_some(),
+        })
+    }
+
+    /// Takes back the token sent in transaction `id`, not claimed yet: its proofs are swapped
+    /// at its mint for new ones of the wallet's. Returns the sats taken back, less the mint's fee.
+    pub async fn reclaim_token(&self, id: &str) -> Result<u64, String> {
+        let (engine, id) = (self.clone(), id.to_owned());
+        self.run(async move {
+            let tx_id =
+                TransactionId::from_str(&id).map_err(|_| "this transaction is gone".to_owned())?;
+            let t = engine
+                .0
+                .store
+                .get_transaction(tx_id)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "this transaction is gone".to_owned())?;
+            let saga = t
+                .saga_id
+                .ok_or_else(|| "this token can only be redeemed as any other".to_owned())?;
+            let url = t.mint_url.to_string();
+            let taken = engine
+                .wallet(url.trim_end_matches('/'))?
+                .revoke_send(saga)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(u64::from(taken))
         })
         .await
     }

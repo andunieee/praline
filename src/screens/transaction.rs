@@ -2,7 +2,7 @@ use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
-    engine::{TxDetail, TxKind, TxStatus, deposit_quote},
+    engine::{SentToken, TxDetail, TxKind, TxStatus, deposit_quote},
     fmt,
     screens::{LockedProofs, PendingDeposit, ProofAmounts},
     state::{FlowRequest, PendingFlow, SelectedTx},
@@ -125,11 +125,14 @@ fn details(
         _ if tx.kind.incoming() => POSITIVE,
         _ => OUTGOING,
     };
-    let status = match tx.status {
-        TxStatus::Pending => "Pending",
-        TxStatus::LikelyFailed => "Pending, likely failed",
-        TxStatus::Done => "Done",
-        TxStatus::Failed => "Failed",
+    let status = match (tx.kind, tx.status) {
+        (TxKind::TokenSent, TxStatus::Pending) => "Not claimed yet",
+        (TxKind::TokenSent, TxStatus::Done) => "Claimed",
+        (TxKind::TokenSent, TxStatus::Failed) => "Taken back",
+        (_, TxStatus::Pending) => "Pending",
+        (_, TxStatus::LikelyFailed) => "Pending, likely failed",
+        (_, TxStatus::Done) => "Done",
+        (_, TxStatus::Failed) => "Failed",
     };
     let cassis = matches!(tx.kind, TxKind::CassisSent | TxKind::CassisReceived);
 
@@ -217,6 +220,10 @@ fn details(
         )
         .maybe_child(detail.error.clone().map(|e| notice(e, NEGATIVE)))
         .child(card(rows))
+        .maybe_child(detail.sent_token.clone().map(|sent| SentTokenCard {
+            id: tx.id.clone(),
+            sent,
+        }))
         .maybe_child((!detail.cashu.is_empty()).then(|| {
             let mut rows = Vec::new();
             for token in &detail.cashu {
@@ -298,4 +305,62 @@ fn details(
                         })
                 }))
         }))
+}
+
+/// A token sent and not claimed yet: to be given again, or merged back into the wallet.
+#[derive(PartialEq)]
+struct SentTokenCard {
+    id: String,
+    sent: SentToken,
+}
+
+impl Component for SentTokenCard {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let refresh = use_refresh();
+        let mut busy = use_state(|| false);
+        let mut error = use_state(|| None::<String>);
+
+        let merge = {
+            let id = self.id.clone();
+            move |_| {
+                if busy() {
+                    return;
+                }
+                busy.set(true);
+                error.set(None);
+                let (engine, id) = (engine.clone(), id.clone());
+                spawn(async move {
+                    let outcome = engine.reclaim_token(&id).await;
+                    busy.set(false);
+                    if let Err(e) = outcome {
+                        error.set(Some(e));
+                    }
+                    // Taken back, or found claimed meanwhile: the transaction shows which.
+                    bump(refresh);
+                });
+            }
+        };
+
+        rect()
+            .width(Size::fill())
+            .spacing(8.)
+            .child(heading("Token"))
+            .child(QrCard {
+                data: self.sent.token.clone(),
+            })
+            .maybe_child(error.read().clone().map(|e| notice(e, NEGATIVE)))
+            .maybe(self.sent.reclaimable, |el| {
+                el.child(
+                    wide_button(if busy() {
+                        "Merging back…"
+                    } else {
+                        "Merge back into the wallet"
+                    })
+                    .outline()
+                    .enabled(!busy())
+                    .on_press(merge),
+                )
+            })
+    }
 }
