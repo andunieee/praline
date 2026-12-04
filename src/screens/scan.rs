@@ -394,21 +394,29 @@ impl Component for ScanScreen {
                     ),
             )
             .maybe_child(sheet.read().clone().map(|s| match s {
-                Sheet::Pay { offer } => overlay(sheet_card().child(PayCard {
-                    offer,
-                    state: sheet,
-                    peer: None,
-                    cop_session: None,
-                })),
-                Sheet::Message(result) => overlay(message_card(sheet_card(), &result, sheet)),
+                Sheet::Pay { offer } => overlay(
+                    sheet_card().child(PayCard {
+                        offer,
+                        state: sheet,
+                        peer: None,
+                        cop_session: None,
+                    }),
+                    sheet,
+                ),
+                Sheet::Message(result) => {
+                    overlay(message_card(sheet_card(), &result, sheet), sheet)
+                }
                 // Only a page offers money.
                 Sheet::Receive { .. } => rect(),
             }))
             .maybe_child(redeem.read().clone().map(|pending| {
-                overlay(sheet_card().child(RedeemCard {
-                    pending,
-                    state: redeem,
-                }))
+                overlay(
+                    sheet_card().child(RedeemCard {
+                        pending,
+                        state: redeem,
+                    }),
+                    redeem,
+                )
             }))
     }
 }

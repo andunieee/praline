@@ -192,10 +192,13 @@ impl Component for ReceiveTokenScreen {
                     ),
             )
             .maybe_child(pending.read().clone().map(|pending_token| {
-                overlay(sheet_card().child(RedeemCard {
-                    pending: pending_token,
-                    state: pending,
-                }))
+                overlay(
+                    sheet_card().child(RedeemCard {
+                        pending: pending_token,
+                        state: pending,
+                    }),
+                    pending,
+                )
             }))
     }
 }

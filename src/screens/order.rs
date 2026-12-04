@@ -238,20 +238,26 @@ impl Component for SheetView {
         let card = sheet_card();
 
         match &self.sheet {
-            Sheet::Pay { offer } => overlay(card.child(PayCard {
-                offer: offer.clone(),
+            Sheet::Pay { offer } => overlay(
+                card.child(PayCard {
+                    offer: offer.clone(),
+                    state,
+                    peer: self.peer.clone(),
+                    cop_session: Some(self.session.borrow().session().to_owned()),
+                }),
                 state,
-                peer: self.peer.clone(),
-                cop_session: Some(self.session.borrow().session().to_owned()),
-            })),
-            Sheet::Receive { request, mints } => overlay(card.child(ReceiveCard {
-                request: request.clone(),
-                mints: mints.clone(),
+            ),
+            Sheet::Receive { request, mints } => overlay(
+                card.child(ReceiveCard {
+                    request: request.clone(),
+                    mints: mints.clone(),
+                    state,
+                    session: self.session.clone(),
+                    peer: self.peer.clone(),
+                }),
                 state,
-                session: self.session.clone(),
-                peer: self.peer.clone(),
-            })),
-            Sheet::Message(result) => overlay(message_card(card, result, state)),
+            ),
+            Sheet::Message(result) => overlay(message_card(card, result, state), state),
         }
     }
 }

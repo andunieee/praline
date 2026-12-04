@@ -103,10 +103,13 @@ impl Component for ContactsScreen {
                     .child(body),
             )
             .maybe_child(editing.read().clone().map(|contact| {
-                overlay(sheet_card().child(EditContact {
-                    contact,
-                    state: editing,
-                }))
+                overlay(
+                    sheet_card().child(EditContact {
+                        contact,
+                        state: editing,
+                    }),
+                    editing,
+                )
             }))
     }
 }

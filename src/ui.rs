@@ -797,8 +797,8 @@ pub fn tx_list(txs: &[TxView], show_mint: bool) -> Rect {
 }
 
 /// A dimmed overlay over the window with `content` centered on it: the wallet's own screens that
-/// a page cannot imitate (payments). Taps on the dim part do nothing.
-pub fn overlay(content: impl Into<Element>) -> Rect {
+/// a page cannot imitate (payments). A tap on the dim part closes it, by emptying `state`.
+pub fn overlay<T: 'static>(content: impl Into<Element>, mut state: State<Option<T>>) -> Rect {
     rect()
         .layer(Layer::Overlay)
         .position(Position::new_global().top(0.).left(0.))
@@ -807,7 +807,13 @@ pub fn overlay(content: impl Into<Element>) -> Rect {
         .center()
         .padding(16.)
         .background(Color::BLACK.with_a(170))
-        .child(content)
+        .on_press(move |_| state.set(None))
+        .child(
+            // Taps on the content stay on it.
+            rect()
+                .on_press(|e: Event<PressEventData>| e.stop_propagation())
+                .child(content),
+        )
 }
 
 /// A round picture of someone: the image at `icon` (a `data:` URI or a web address), else the
