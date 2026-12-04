@@ -26,7 +26,7 @@ use cassis_wallet::{Home, Node, NodeConfig};
 use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
-pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, normalize_relay};
+pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RouteChoice, normalize_relay};
 pub use mints::{
     DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, TokenPreview,
     Withdrawal, token_proofs,
@@ -381,7 +381,7 @@ mod tests {
                 .run_blocking(payer.offer(offer.invoice))
                 .expect("offer");
             payer
-                .run_blocking(payer.pay(&offer, &payer_mint, PaymentNotes::default()))
+                .run_blocking(payer.pay(&offer, &payer_mint, None, PaymentNotes::default()))
                 .expect("pay");
             for _ in 0..30 {
                 payee.run_blocking(payee.reconcile_cassis());
@@ -495,6 +495,7 @@ mod tests {
             .run_blocking(engine.pay(
                 &offer,
                 &offer.options[0].mint_url,
+                None,
                 PaymentNotes {
                     peer: Some("demo".into()),
                     ..PaymentNotes::default()

@@ -6,7 +6,7 @@ use freya_cop::{CopEvent, CopSession, CopView, InvoiceOffer, InvoiceRequest};
 
 use crate::{
     engine::{
-        Engine, PaymentNotes, PaymentOffer,
+        Engine, PaymentNotes, PaymentOffer, RouteChoice,
         store::{CopSession as StoredSession, CopSessionId, unix_now},
     },
     fmt,
@@ -299,15 +299,43 @@ impl Component for PayCard {
         let engine = use_engine();
         let refresh = use_refresh();
         let colors = palette();
+        // The mint to pay from when no route was found, and the route when some were.
         let mut chosen = use_state(|| 0usize);
+        let chosen_route = use_state(|| 0usize);
         let mut busy = use_state(|| false);
         // A label of the payer's own for the payment, kept in the history.
         let note = use_state(String::new);
         let mut state = self.state;
         let offer = self.offer.clone();
         let options = offer.options.clone();
-        let current = options.get(chosen()).cloned();
-        let can_pay = current.as_ref().is_some_and(|o| o.enough) && !busy();
+
+        let routes = use_future({
+            let (engine, offer) = (engine.clone(), offer.clone());
+            move || {
+                let (engine, offer) = (engine.clone(), offer.clone());
+                async move { engine.payment_routes(&offer).await }
+            }
+        });
+        // `None` while the routes are looked for. None found, the mints are offered instead, and
+        // the route is looked for again when paying.
+        let found: Option<Vec<RouteChoice>> = match &*routes.state().read() {
+            FutureState::Fulfilled(Ok(routes)) => Some(routes.clone()),
+            FutureState::Fulfilled(Err(e)) => {
+                tracing::warn!("finding routes: {e}");
+                Some(Vec::new())
+            }
+            _ => None,
+        };
+        let current: Option<(String, Option<RouteChoice>, bool)> = match &found {
+            None => None,
+            Some(routes) if !routes.is_empty() => routes
+                .get(chosen_route())
+                .map(|r| (r.mint_url.clone(), Some(r.clone()), r.enough)),
+            Some(_) => options
+                .get(chosen())
+                .map(|o| (o.mint_url.clone(), None, o.enough)),
+        };
+        let can_pay = current.as_ref().is_some_and(|(_, _, enough)| *enough) && !busy();
 
         let pay = {
             let (engine, offer) = (engine.clone(), offer.clone());
@@ -315,7 +343,7 @@ impl Component for PayCard {
             let cop_session = self.cop_session.clone();
             let current = current.clone();
             move |_| {
-                let Some(option) = current.clone() else {
+                let Some((mint_url, route, _)) = current.clone() else {
                     return;
                 };
                 let typed = note.read().trim().to_owned();
@@ -329,7 +357,7 @@ impl Component for PayCard {
                 // The sheet can be closed while it pays: the payment goes on, and the wallet
                 // shows how it went.
                 spawn_in_window(async move {
-                    let outcome = engine.pay(&offer, &option.mint_url, notes).await;
+                    let outcome = engine.pay(&offer, &mint_url, route, notes).await;
                     bump(refresh);
                     if let Some(mut busy) = busy.try_write() {
                         *busy = false;
@@ -390,6 +418,14 @@ impl Component for PayCard {
                     NEGATIVE,
                 )
                 .into_element()
+            } else if found.is_none() {
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text("Finding routes…")
+                    .into_element()
+            } else if let Some(routes) = found.filter(|r| !r.is_empty()) {
+                route_list(&routes, chosen_route).into_element()
             } else {
                 rect()
                     .width(Size::fill())
@@ -583,4 +619,77 @@ impl Component for ReceiveCard {
                     .into_element(),
             ]))
     }
+}
+
+/// The ways to pay, each pressed to choose it: the mint it is paid from, what the routers take
+/// and the networks it passes.
+fn route_list(routes: &[RouteChoice], mut chosen: State<usize>) -> Rect {
+    let colors = palette();
+    rect()
+        .width(Size::fill())
+        .spacing(6.)
+        .child(
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .text("Pay over"),
+        )
+        .children(routes.iter().enumerate().map(|(i, route)| {
+            let path = if route.path.len() > 1 {
+                route.path.join(" → ")
+            } else {
+                "Direct".to_owned()
+            };
+            rect()
+                .key(format!("{i}"))
+                .width(Size::fill())
+                .padding((10., 12.))
+                .spacing(2.)
+                .corner_radius(12.)
+                .background(if chosen() == i {
+                    ACCENT.with_a(40)
+                } else {
+                    colors.surface_tertiary
+                })
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| chosen.set(i))
+                .child(
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .content(Content::flex())
+                        .spacing(8.)
+                        .child(
+                            label()
+                                .width(Size::flex(1.))
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis)
+                                .text(route.mint_name.clone()),
+                        )
+                        .child(
+                            label()
+                                .color(colors.text_secondary)
+                                .text(if route.fee_sat > 0 {
+                                    format!("fee {}", fmt::sats(route.fee_sat))
+                                } else {
+                                    "no fee".to_owned()
+                                }),
+                        ),
+                )
+                .child(
+                    label()
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(path),
+                )
+                .maybe_child((!route.enough).then(|| {
+                    label()
+                        .font_size(12.)
+                        .color(NEGATIVE)
+                        .text(format!("{} · not enough", fmt::sats(route.balance_sat)))
+                }))
+                .into_element()
+        }))
 }

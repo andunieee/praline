@@ -6,7 +6,12 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use cassis_core::{Invoice, NetworkId, routing::RouteAnnouncement, sats_for_msat};
+use cassis_core::{
+    Invoice, NetworkId,
+    routing::{self, RouteAnnouncement, RouteSearch},
+    sats_for_msat, unix_now as now,
+};
+use cassis_wallet::node::PayRoute;
 use serde_json::Value;
 
 use super::{
@@ -47,6 +52,55 @@ pub struct PayOption {
     pub balance_sat: u64,
     /// Whether the balance covers the invoice with room for the mint's fees.
     pub enough: bool,
+}
+
+/// How many ways to pay an invoice are shown.
+const MAX_ROUTES: usize = 5;
+
+/// A way to pay an offer: from one of the mints, over a route to one of the invoice's networks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RouteChoice {
+    pub mint_url: String,
+    pub mint_name: String,
+    pub balance_sat: u64,
+    /// Whether the balance covers the invoice and the route's fees, with room for the mint's.
+    pub enough: bool,
+    /// What the routers take, on top of the invoice: zero when it is paid directly.
+    pub fee_sat: u64,
+    /// The hosts of the networks it passes, the mint's first and the payee's last: only the
+    /// mint's when it is paid directly.
+    pub path: Vec<String>,
+    /// Seconds the hops are expected to add.
+    pub wait_secs: u64,
+    pub(crate) route: PayRoute,
+}
+
+/// How a network is called in a route: the host of its mint.
+fn network_label(network: &NetworkId) -> String {
+    network
+        .host_url()
+        .map(|url| host_of(&url))
+        .unwrap_or_else(|_| network.to_string())
+}
+
+/// The routes to show out of each mint's, best first: the best of every mint, then their second
+/// bests, and so on, `max` in all. Within each round those that can be paid and cost the least
+/// come first, and so does the list.
+fn pick_routes(per_mint: Vec<Vec<RouteChoice>>, max: usize) -> Vec<RouteChoice> {
+    let key = |c: &RouteChoice| (!c.enough, c.route.cost_msat(), c.wait_secs);
+    let mut queues: Vec<std::vec::IntoIter<RouteChoice>> =
+        per_mint.into_iter().map(Vec::into_iter).collect();
+    let mut picked = Vec::new();
+    while picked.len() < max {
+        let mut round: Vec<RouteChoice> = queues.iter_mut().filter_map(Iterator::next).collect();
+        if round.is_empty() {
+            break;
+        }
+        round.sort_by_key(key);
+        picked.extend(round.into_iter().take(max - picked.len()));
+    }
+    picked.sort_by_key(key);
+    picked
 }
 
 /// What the history keeps of a payment besides the invoice.
@@ -227,11 +281,102 @@ impl Engine {
         })
     }
 
-    /// Pay an offer from the mint at `mint_url`, noting `notes` in the history.
+    /// The ways to pay an offer, see [`pick_routes`]: up to [`MAX_ROUTES`], at least one from
+    /// each mint that has a route. Routes past the direct ones come from the routers announced on
+    /// the relays: if they cannot be read, only the direct ones are given.
+    pub async fn payment_routes(&self, offer: &PaymentOffer) -> Result<Vec<RouteChoice>, String> {
+        let (engine, offer) = (self.clone(), offer.clone());
+        self.run(async move {
+            let invoice = &offer.invoice;
+            let amount_msat = invoice.body.amount_msat;
+            let accepted: Vec<NetworkId> = invoice
+                .body
+                .networks
+                .iter()
+                .map(|entry| entry.target.network().clone())
+                .collect();
+            let announcements = match routing::fetch_announcements(&engine.relays()).await {
+                Ok(announcements) => announcements,
+                Err(error) => {
+                    tracing::warn!("reading the routes: {error}");
+                    Vec::new()
+                }
+            };
+
+            let mut per_mint = Vec::new();
+            for option in &offer.options {
+                let Some(from) = cassis_network(&option.mint_url) else {
+                    continue;
+                };
+                let mut routes = Vec::new();
+                if accepted.contains(&from) {
+                    let delta = invoice.incoming_delta_for(&from);
+                    if let Ok(plan) = routing::plan_route(&[], amount_msat, delta, now()) {
+                        routes.push(PayRoute {
+                            hops: Vec::new(),
+                            network: from.clone(),
+                            plan,
+                        });
+                    }
+                }
+                let destinations: Vec<NetworkId> =
+                    accepted.iter().filter(|n| **n != from).cloned().collect();
+                if !destinations.is_empty() && !announcements.is_empty() {
+                    let search = RouteSearch::new(
+                        announcements.clone(),
+                        from.clone(),
+                        &destinations,
+                        amount_msat,
+                    );
+                    for (network, hops) in search {
+                        if routes.len() >= MAX_ROUTES {
+                            break;
+                        }
+                        let delta = invoice.incoming_delta_for(&network);
+                        if let Ok(plan) = routing::plan_route(&hops, amount_msat, delta, now()) {
+                            routes.push(PayRoute {
+                                hops,
+                                network,
+                                plan,
+                            });
+                        }
+                    }
+                }
+                per_mint.push(
+                    routes
+                        .into_iter()
+                        .map(|route| {
+                            let fee_sat =
+                                sats_for_msat(route.cost_msat().saturating_sub(amount_msat));
+                            let mut path = vec![network_label(&from)];
+                            path.extend(route.hops.iter().map(|hop| network_label(&hop.to)));
+                            RouteChoice {
+                                mint_url: option.mint_url.clone(),
+                                mint_name: option.mint_name.clone(),
+                                balance_sat: option.balance_sat,
+                                enough: option.balance_sat
+                                    >= offer.amount_sat + fee_sat + fee_room(offer.amount_sat),
+                                fee_sat,
+                                path,
+                                wait_secs: route.expected_wait_secs(),
+                                route,
+                            }
+                        })
+                        .collect(),
+                );
+            }
+            Ok(pick_routes(per_mint, MAX_ROUTES))
+        })
+        .await
+    }
+
+    /// Pay an offer from the mint at `mint_url`, over `route` if one was chosen (see
+    /// [`Engine::payment_routes`]), else over the best one found now. `notes` go in the history.
     pub async fn pay(
         &self,
         offer: &PaymentOffer,
         mint_url: &str,
+        route: Option<RouteChoice>,
         notes: PaymentNotes,
     ) -> Result<PaidInvoice, String> {
         let (engine, offer, mint_url) = (self.clone(), offer.clone(), mint_url.to_owned());
@@ -260,14 +405,17 @@ impl Engine {
                 .map_err(|e| e.to_string())?;
 
             // The HTLC is funded from the mint's cdk wallet, see [`CdkWallet`].
-            let outcome = async {
-                engine
-                    .0
-                    .node
-                    .pay(&offer.invoice, &network, &engine.relays(), &HashSet::new())
-                    .await
-            }
-            .await;
+            let node = &engine.0.node;
+            let outcome = match route {
+                Some(choice) => {
+                    node.pay_with_route(&offer.invoice, &network, &choice.route)
+                        .await
+                }
+                None => {
+                    node.pay(&offer.invoice, &network, &engine.relays(), &HashSet::new())
+                        .await
+                }
+            };
 
             // A payment that could not start has no route; otherwise the report says how far it got.
             let outcome = match outcome {
@@ -492,5 +640,59 @@ mod tests {
         assert_eq!(hash_bytes(&lowercase_hex::encode(hash)), Some(hash));
         assert_eq!(hash_bytes("abab"), None);
         assert_eq!(hash_bytes("not hex"), None);
+    }
+
+    /// A route from `mint` costing `cost` msat over the invoice's 1000.
+    fn choice(mint: &str, cost: u64, enough: bool) -> RouteChoice {
+        RouteChoice {
+            mint_url: mint.to_owned(),
+            mint_name: mint.to_owned(),
+            balance_sat: 0,
+            enough,
+            fee_sat: 0,
+            path: Vec::new(),
+            wait_secs: 0,
+            route: PayRoute {
+                hops: Vec::new(),
+                network: NetworkId::parse("cashu::mint.example").unwrap(),
+                plan: routing::RoutePlan {
+                    amounts: vec![cost, 1000],
+                    expiries: Vec::new(),
+                },
+            },
+        }
+    }
+
+    fn picked(per_mint: Vec<Vec<RouteChoice>>) -> Vec<(String, u64)> {
+        pick_routes(per_mint, MAX_ROUTES)
+            .into_iter()
+            .map(|c| (c.mint_url, c.route.cost_msat()))
+            .collect()
+    }
+
+    #[test]
+    fn every_mint_gets_its_best_route_then_the_second_bests_fill_up() {
+        let a = (1..=5).map(|i| choice("a", 1000 + i, true)).collect();
+        let b = vec![choice("b", 1100, true), choice("b", 1200, true)];
+        let c = vec![choice("c", 1500, true)];
+        assert_eq!(
+            picked(vec![a, b, Vec::new(), c]),
+            [
+                ("a".into(), 1001),
+                ("a".into(), 1002),
+                ("b".into(), 1100),
+                ("b".into(), 1200),
+                ("c".into(), 1500),
+            ]
+        );
+    }
+
+    #[test]
+    fn with_more_mints_than_routes_shown_the_cheapest_that_can_pay_win() {
+        let mints: Vec<Vec<RouteChoice>> = (0..7)
+            .map(|i| vec![choice(&format!("m{i}"), 1000 + i, i != 0)])
+            .collect();
+        let shown: Vec<String> = picked(mints).into_iter().map(|(m, _)| m).collect();
+        assert_eq!(shown, ["m1", "m2", "m3", "m4", "m5"]);
     }
 }
