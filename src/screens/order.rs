@@ -44,9 +44,9 @@ impl Component for OrderScreen {
             move || {
                 let request = pending.write().take()?;
                 let endpoint = engine.peer_endpoint(&request.uri.endpoint);
-                let session =
+                let mut session =
                     CopSession::open_from(&engine.handle(), request.uri, request.session, endpoint);
-                remember(&engine, &session);
+                remember(&engine, &mut session);
                 Some(Rc::new(RefCell::new(session)))
             }
         });
@@ -64,6 +64,9 @@ impl Component for OrderScreen {
                         let seen = {
                             let mut session = session.borrow_mut();
                             let metadata = session.metadata();
+                            if metadata.is_some() {
+                                remember(&engine, &mut session);
+                            }
                             metadata.map(|m| (session.uri().clone(), m))
                         };
                         if let Some((uri, metadata)) = seen {
@@ -92,7 +95,7 @@ impl Component for OrderScreen {
         let on_event = {
             let (engine, session) = (engine.clone(), session.clone());
             move |event: CopEvent| {
-                remember(&engine, &session.borrow());
+                remember(&engine, &mut session.borrow_mut());
                 handle_event(&engine, sheet, event);
             }
         };
@@ -158,11 +161,11 @@ impl Component for OrderScreen {
 }
 
 /// Keep the flow in the list of orders, so it can be reopened with the same session.
-fn remember(engine: &Engine, session: &CopSession) {
+fn remember(engine: &Engine, session: &mut CopSession) {
     let stored = StoredSession {
         id: CopSessionId(session.session().to_owned()),
         uri: session.uri().to_string(),
-        name: session.uri().name().map(str::to_owned),
+        name: session.name(),
         last_opened: unix_now(),
     };
     let _ = engine.db().cop_sessions().upsert(&stored);

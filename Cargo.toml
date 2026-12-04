@@ -21,7 +21,7 @@ async-io = "2"
 async-channel = "2"
 log = "0.4"
 freya-hypereffect = "0.3.0"
-freya-cop = "0.4.0"
+freya-cop = "0.4.1"
 iroh = "1.0.3"
 hypereffect = "0.8.0"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130" }
