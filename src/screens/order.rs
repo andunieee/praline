@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use crate::skin::PralineSkin;
 use freya::{icons::lucide, prelude::*};
@@ -479,35 +479,42 @@ impl Component for ReceiveCard {
         let engine = use_engine();
         let refresh = use_refresh();
         let colors = palette();
-        let mut chosen = use_state(|| 0usize);
+        // The mints left out of the invoice: none, until some are pressed.
+        let excluded = use_state(HashSet::<String>::new);
         let mut busy = use_state(|| false);
         let mut state = self.state;
         let request = self.request.clone();
         let mints = self.mints.clone();
+        let chosen: Vec<String> = mints
+            .iter()
+            .map(|(url, _)| url.clone())
+            .filter(|url| !excluded.read().contains(url))
+            .collect();
 
         let accept = {
-            let (engine, request, mints, session, peer) = (
+            let (engine, request, chosen, session, peer) = (
                 engine.clone(),
                 request.clone(),
-                mints.clone(),
+                chosen.clone(),
                 self.session.clone(),
                 self.peer.clone(),
             );
             move |_| {
-                let Some((url, _)) = mints.get(chosen()).cloned() else {
+                if chosen.is_empty() {
                     return;
-                };
+                }
                 busy.set(true);
-                let (engine, request, session, peer) = (
+                let (engine, request, chosen, session, peer) = (
                     engine.clone(),
                     request.clone(),
+                    chosen.clone(),
                     session.clone(),
                     peer.clone(),
                 );
                 spawn(async move {
                     let outcome = engine
                         .invoice_for_offer(
-                            &url,
+                            &chosen,
                             request.amount_sat,
                             request.description.clone(),
                             None,
@@ -557,32 +564,7 @@ impl Component for ReceiveCard {
                 )
                 .into_element()
             } else {
-                rect()
-                    .width(Size::fill())
-                    .spacing(6.)
-                    .child(
-                        label()
-                            .font_size(13.)
-                            .color(colors.text_secondary)
-                            .text("Receive at"),
-                    )
-                    .children(mints.iter().enumerate().map(|(i, (url, name))| {
-                        rect()
-                            .key(url.clone())
-                            .width(Size::fill())
-                            .padding((10., 12.))
-                            .corner_radius(12.)
-                            .background(if chosen() == i {
-                                ACCENT.with_a(40)
-                            } else {
-                                colors.surface_tertiary
-                            })
-                            .cursor(CursorIcon::Pointer)
-                            .on_press(move |_| chosen.set(i))
-                            .child(label().max_lines(1).text(name.clone()))
-                            .into_element()
-                    }))
-                    .into_element()
+                mint_toggles(&mints, excluded).into_element()
             })
             .child(action_rows(vec![
                 wide_button(if busy() {
@@ -591,7 +573,7 @@ impl Component for ReceiveCard {
                     "Accept"
                 })
                 .filled()
-                .enabled(!mints.is_empty() && !busy())
+                .enabled(!chosen.is_empty() && !busy())
                 .on_press(accept)
                 .into_element(),
                 wide_button("Decline")

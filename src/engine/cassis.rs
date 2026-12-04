@@ -339,18 +339,18 @@ impl Engine {
         Ok(found)
     }
 
-    /// Make the invoice that answers an `invoicerequest` offering `amount_sat`, payable at the
-    /// mint at `mint_url`. Returns it as the JSON to send back.
+    /// Make the invoice that answers an `invoicerequest` offering `amount_sat`, payable at any
+    /// of the mints at `mint_urls`. Returns it as the JSON to send back.
     pub async fn invoice_for_offer(
         &self,
-        mint_url: &str,
+        mint_urls: &[String],
         amount_sat: u64,
         memo: Option<String>,
         expires_in: Option<u64>,
         peer: Option<String>,
     ) -> Result<Value, String> {
         let invoice = self
-            .issue_invoice(mint_url, amount_sat, memo, expires_in, peer)
+            .issue_invoice(mint_urls, amount_sat, memo, expires_in, peer)
             .await?;
         serde_json::to_value(&invoice).map_err(|e| e.to_string())
     }
@@ -366,18 +366,24 @@ impl Engine {
         Some(row.status)
     }
 
-    /// Make an invoice for `amount_sat` at the mint at `mint_url`.
+    /// Make an invoice for `amount_sat`, payable at any of the mints at `mint_urls`.
     pub(super) async fn issue_invoice(
         &self,
-        mint_url: &str,
+        mint_urls: &[String],
         amount_sat: u64,
         memo: Option<String>,
         expires_in: Option<u64>,
         peer: Option<String>,
     ) -> Result<Invoice, String> {
-        let (engine, mint_url) = (self.clone(), mint_url.to_owned());
+        let networks = mint_urls
+            .iter()
+            .map(|url| cassis_network(url).ok_or(format!("{} is not on Cassis", host_of(url))))
+            .collect::<Result<Vec<_>, _>>()?;
+        if networks.is_empty() {
+            return Err("choose a mint to receive at".into());
+        }
+        let engine = self.clone();
         self.run(async move {
-            let network = cassis_network(&mint_url).ok_or("this mint is not on Cassis")?;
             let expires_at = unix_now() + expires_in.unwrap_or(15 * 60).clamp(60, 24 * 3600);
             let (metadata, preimage) = invoice::issue(
                 &invoice::invoice_secret(&engine.0.seed),
@@ -393,7 +399,7 @@ impl Engine {
                 .0
                 .node
                 .build_invoice(
-                    &[network],
+                    &networks,
                     preimage.sha256(),
                     amount_sat * 1000,
                     expires_at,

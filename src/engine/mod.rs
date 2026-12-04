@@ -346,7 +346,11 @@ mod tests {
         // Pay the first invoice the link's flow sends, doing `act` to the page until it does.
         let pay_link = |amount: Option<u64>, act: &dyn Fn(&mut CopSession)| -> u64 {
             let link = payee
-                .run_blocking(payee.receive_link(&payee_mint, amount, Some("A test".into())))
+                .run_blocking(payee.receive_link(
+                    std::slice::from_ref(&payee_mint),
+                    amount,
+                    Some("A test".into()),
+                ))
                 .expect("link");
             println!("link {}", link.uri);
             let uri = CopUri::parse(&link.uri).unwrap();
@@ -527,7 +531,7 @@ mod tests {
         let mints = engine.run_blocking(engine.receivable_mints()).unwrap();
         let invoice = engine
             .run_blocking(engine.invoice_for_offer(
-                &mints[0].0,
+                &[mints[0].0.clone()],
                 request.amount_sat,
                 request.description.clone(),
                 None,

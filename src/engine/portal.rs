@@ -58,7 +58,8 @@ pub struct ReceiveLink {
 
 /// What a link asks for, from the parameters of the `hello`.
 struct Ask {
-    mint_url: String,
+    /// The mints its invoices can be paid at.
+    mint_urls: Vec<String>,
     amount_sat: Option<u64>,
     description: Option<String>,
     request: Option<String>,
@@ -132,17 +133,24 @@ impl Engine {
     }
 
     /// A link to the portal asking for `amount_sat` (or for what the payer chooses, if `None`)
-    /// at the mint at `mint_url`.
+    /// at any of the mints at `mint_urls`, which the link names by their hosts, comma-separated.
     pub async fn receive_link(
         &self,
-        mint_url: &str,
+        mint_urls: &[String],
         amount_sat: Option<u64>,
         description: Option<String>,
     ) -> Result<ReceiveLink, String> {
-        if cassis_network(mint_url).is_none() || !self.on_cassis(mint_url) {
-            return Err("this mint is not on Cassis".into());
+        if mint_urls.is_empty() {
+            return Err("choose a mint to receive at".into());
         }
-        let (engine, mint_url) = (self.clone(), mint_url.to_owned());
+        if let Some(url) = mint_urls
+            .iter()
+            .find(|url| cassis_network(url).is_none() || !self.on_cassis(url))
+        {
+            return Err(format!("{} is not on Cassis", host_of(url)));
+        }
+        let hosts: Vec<String> = mint_urls.iter().map(|url| encode(&host_of(url))).collect();
+        let engine = self.clone();
         self.run(async move {
             let endpoint = engine.portal().await?;
             let mut bytes = [0; 8];
@@ -153,11 +161,7 @@ impl Engine {
             if let Some(relay) = endpoint.addr().relay_urls().next() {
                 uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
             }
-            uri.push_str(&format!(
-                "#name={}&mint={}",
-                encode(NAME),
-                encode(&host_of(&mint_url))
-            ));
+            uri.push_str(&format!("#name={}&mint={}", encode(NAME), hosts.join(",")));
             if let Some(sats) = amount_sat {
                 uri.push_str(&format!("&amount={sats}"));
             }
@@ -179,16 +183,24 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Read what a link asks for. The mint must be one of ours, on Cassis.
+    /// Read what a link asks for. Of its mints, those still ours and on Cassis are kept: at least
+    /// one must be.
     fn ask(&self, params: &HashMap<String, String>) -> Result<Ask, String> {
-        let host = params.get("mint").ok_or("this link names no mint")?;
-        let mint_url = self
+        let hosts: Vec<&str> = params
+            .get("mint")
+            .ok_or("this link names no mint")?
+            .split(',')
+            .collect();
+        let mint_urls: Vec<String> = self
             .0
             .cassis_mints()
             .iter()
-            .find(|url| cassis_network(url).is_some() && host_of(url) == *host)
+            .filter(|url| cassis_network(url).is_some() && hosts.contains(&host_of(url).as_str()))
             .cloned()
-            .ok_or("this wallet no longer receives at the mint of this link")?;
+            .collect();
+        if mint_urls.is_empty() {
+            return Err("this wallet no longer receives at the mints of this link".into());
+        }
         let amount_sat = match params.get("amount") {
             Some(amount) => Some(
                 amount
@@ -200,7 +212,7 @@ impl Engine {
             None => None,
         };
         Ok(Ask {
-            mint_url,
+            mint_urls,
             amount_sat,
             description: params.get("description").filter(|d| !d.is_empty()).cloned(),
             request: params.get("request").filter(|r| !r.is_empty()).cloned(),
@@ -211,7 +223,7 @@ impl Engine {
     async fn link_invoice(&self, ask: &Ask, amount_sat: u64) -> Result<Invoice, String> {
         let invoice = self
             .issue_invoice(
-                &ask.mint_url,
+                &ask.mint_urls,
                 amount_sat,
                 ask.description.clone(),
                 None,

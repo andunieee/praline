@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use freya::{icons::lucide, prelude::*};
 
@@ -31,7 +31,8 @@ impl Component for ReceiveScreen {
         let refresh = use_refresh();
         let amount = use_state(|| 0u64);
         let memo = use_state(String::new);
-        let mut chosen = use_state(|| 0usize);
+        // The mints left out of the link: none, until some are pressed.
+        let excluded = use_state(HashSet::<String>::new);
         let mut stage = use_state(|| Stage::Asking);
         let mut busy = use_state(|| false);
 
@@ -50,22 +51,27 @@ impl Component for ReceiveScreen {
             FutureState::Fulfilled(Ok(list)) => Some(list.clone()),
             _ => None,
         };
-        let current = list.as_ref().and_then(|l| l.get(chosen()).cloned());
+        let chosen: Vec<String> = list
+            .iter()
+            .flatten()
+            .map(|mint| mint.url.clone())
+            .filter(|url| !excluded.read().contains(url))
+            .collect();
 
         let create = {
-            let (engine, current) = (engine.clone(), current.clone());
+            let (engine, chosen) = (engine.clone(), chosen.clone());
             move |_| {
-                let Some(mint) = current.clone() else { return };
                 let sats = (amount() > 0).then(|| amount());
-                if busy() {
+                if busy() || chosen.is_empty() {
                     return;
                 }
+                let chosen = chosen.clone();
                 busy.set(true);
                 let engine = engine.clone();
                 let note = memo.read().trim().to_owned();
                 let note = (!note.is_empty()).then_some(note);
                 spawn(async move {
-                    match engine.receive_link(&mint.url, sats, note).await {
+                    match engine.receive_link(&chosen, sats, note).await {
                         Ok(link) => {
                             let request = link.request.clone();
                             stage.set(Stage::Waiting(link, sats));
@@ -105,62 +111,35 @@ impl Component for ReceiveScreen {
                 (Stage::Asking, Some(list)) if list.is_empty() => {
                     empty_state("Add a mint on Cassis to receive payments.").into_element()
                 }
-                (Stage::Asking, Some(list)) => {
-                    let colors = palette();
-                    rect()
-                        .width(Size::fill())
-                        .spacing(16.)
-                        .child(AmountKeypad {
-                            amount,
-                            presets: &[],
-                            variable: true,
+                (Stage::Asking, Some(list)) => rect()
+                    .width(Size::fill())
+                    .spacing(16.)
+                    .child(AmountKeypad {
+                        amount,
+                        presets: &[],
+                        variable: true,
+                    })
+                    .child(
+                        Input::new(memo)
+                            .width(Size::fill())
+                            .placeholder("What it is for (optional)"),
+                    )
+                    .maybe(list.len() > 1, |el| {
+                        let mints: Vec<(String, String)> =
+                            list.iter().map(|m| (m.url.clone(), m.title())).collect();
+                        el.child(mint_toggles(&mints, excluded))
+                    })
+                    .child(
+                        wide_button(if busy() {
+                            "Making the link…"
+                        } else {
+                            "Create link"
                         })
-                        .child(
-                            Input::new(memo)
-                                .width(Size::fill())
-                                .placeholder("What it is for (optional)"),
-                        )
-                        .maybe(list.len() > 1, |el| {
-                            el.child(
-                                rect()
-                                    .width(Size::fill())
-                                    .spacing(6.)
-                                    .child(
-                                        label()
-                                            .font_size(13.)
-                                            .color(colors.text_secondary)
-                                            .text("Receive at"),
-                                    )
-                                    .children(list.iter().enumerate().map(|(i, mint)| {
-                                        rect()
-                                            .key(mint.url.clone())
-                                            .width(Size::fill())
-                                            .padding((10., 12.))
-                                            .corner_radius(12.)
-                                            .background(if chosen() == i {
-                                                ACCENT.with_a(40)
-                                            } else {
-                                                colors.surface_tertiary
-                                            })
-                                            .cursor(CursorIcon::Pointer)
-                                            .on_press(move |_| chosen.set(i))
-                                            .child(label().max_lines(1).text(mint.title()))
-                                            .into_element()
-                                    })),
-                            )
-                        })
-                        .child(
-                            wide_button(if busy() {
-                                "Making the link…"
-                            } else {
-                                "Create link"
-                            })
-                            .filled()
-                            .enabled(current.is_some() && !busy())
-                            .on_press(create),
-                        )
-                        .into_element()
-                }
+                        .filled()
+                        .enabled(!chosen.is_empty() && !busy())
+                        .on_press(create),
+                    )
+                    .into_element(),
                 (Stage::Waiting(link, sats), _) => rect()
                     .width(Size::fill())
                     .spacing(16.)

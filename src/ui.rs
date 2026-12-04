@@ -1,4 +1,4 @@
-use std::{rc::Rc, time::Duration};
+use std::{collections::HashSet, rc::Rc, time::Duration};
 
 use freya::{
     clipboard::Clipboard, elements::image::ImageHandle, engine::prelude::AlphaType, icons::lucide,
@@ -899,4 +899,65 @@ fn percent_decode(data: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The mints, as `(url, title)`, to receive at, each pressed to take it in or out. `excluded`
+/// holds the URLs left out, so every mint is in until it is pressed.
+pub fn mint_toggles(mints: &[(String, String)], excluded: State<HashSet<String>>) -> Rect {
+    let colors = palette();
+    rect()
+        .width(Size::fill())
+        .spacing(6.)
+        .child(
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .text("Receive at"),
+        )
+        .children(mints.iter().map(|(url, title)| {
+            let chosen = !excluded.read().contains(url);
+            let url = url.clone();
+            let mut excluded = excluded;
+            rect()
+                .key(url.clone())
+                .horizontal()
+                .width(Size::fill())
+                .padding((10., 12.))
+                .spacing(10.)
+                .cross_align(Alignment::center())
+                .corner_radius(12.)
+                .background(if chosen {
+                    ACCENT.with_a(40)
+                } else {
+                    colors.surface_tertiary
+                })
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| {
+                    let mut excluded = excluded.write();
+                    if !excluded.remove(&url) {
+                        excluded.insert(url.clone());
+                    }
+                })
+                .child(icon(
+                    if chosen {
+                        lucide::square_check()
+                    } else {
+                        lucide::square()
+                    },
+                    18.,
+                    if chosen {
+                        ACCENT
+                    } else {
+                        colors.text_secondary
+                    },
+                ))
+                .child(
+                    label()
+                        .width(Size::flex(1.))
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(title.clone()),
+                )
+                .into_element()
+        }))
 }
