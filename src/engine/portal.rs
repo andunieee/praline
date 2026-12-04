@@ -35,7 +35,7 @@ use iroh::{
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::{Engine, cassis::cassis_network, mints::host_of, store::CassisStatus};
+use super::{Engine, PaymentNotes, cassis::cassis_network, mints::host_of, store::CassisStatus};
 
 const ALPN: &[u8] = b"cassis-order";
 /// What the portal calls itself, to the payer.
@@ -225,9 +225,11 @@ impl Engine {
             .issue_invoice(
                 &ask.mint_urls,
                 amount_sat,
-                ask.description.clone(),
                 None,
-                None,
+                PaymentNotes {
+                    memo: ask.description.clone(),
+                    ..PaymentNotes::default()
+                },
             )
             .await?;
         if let Some(request) = &ask.request {

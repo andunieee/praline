@@ -534,9 +534,12 @@ mod tests {
             .run_blocking(engine.invoice_for_offer(
                 &[mints[0].0.clone()],
                 request.amount_sat,
-                request.description.clone(),
                 None,
-                Some("demo".into()),
+                PaymentNotes {
+                    memo: request.description.clone(),
+                    peer: Some("demo".into()),
+                    cop_session: Some(session.session().to_owned()),
+                },
             ))
             .expect("invoice");
         session.send_invoice(invoice);

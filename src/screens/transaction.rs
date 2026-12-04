@@ -160,7 +160,10 @@ fn details(
             },
         ));
     }
-    if let Some(peer) = &detail.peer {
+    if tx.label.is_some() {
+        rows.push(kv_row("Description", tx.description.clone()));
+    }
+    if let Some(peer) = &tx.peer {
         rows.push(kv_row(
             if tx.kind.incoming() { "From" } else { "To" },
             peer.clone(),
@@ -215,9 +218,13 @@ fn details(
                     label()
                         .font_size(15.)
                         .text_align(TextAlign::Center)
-                        .text(tx.description.clone()),
+                        .text(tx.title().to_owned()),
                 ),
         )
+        .child(LabelEditor {
+            id: tx.id.clone(),
+            label: tx.label.clone(),
+        })
         .maybe_child(detail.error.clone().map(|e| notice(e, NEGATIVE)))
         .child(card(rows))
         .maybe_child(detail.sent_token.clone().map(|sent| SentTokenCard {
@@ -277,9 +284,10 @@ fn details(
         }))
         .maybe_child(detail.cop_session.clone().map(|session| {
             let uri = freya_cop::CopUri::parse(&session.uri).ok();
-            let title = session
-                .name
+            let title = tx
+                .peer
                 .clone()
+                .or_else(|| session.name.clone())
                 .or_else(|| uri.as_ref().map(|u| fmt::short(&u.endpoint)))
                 .unwrap_or_else(|| fmt::short(&session.uri));
             rect()
@@ -362,5 +370,70 @@ impl Component for SentTokenCard {
                     .on_press(merge),
                 )
             })
+    }
+}
+
+/// The user's own label for a transaction, shown in place of its description.
+#[derive(PartialEq)]
+struct LabelEditor {
+    id: String,
+    label: Option<String>,
+}
+
+impl Component for LabelEditor {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let refresh = use_refresh();
+        let text = use_state({
+            let label = self.label.clone();
+            move || label.unwrap_or_default()
+        });
+        let mut error = use_state(|| None::<String>);
+        let typed = text.read().trim().to_owned();
+        let changed = typed != self.label.clone().unwrap_or_default();
+
+        let mut save = {
+            let (engine, id) = (engine.clone(), self.id.clone());
+            move || {
+                let typed = text.read().trim().to_owned();
+                match engine.set_label(&id, Some(typed)) {
+                    Ok(()) => {
+                        error.set(None);
+                        bump(refresh);
+                    }
+                    Err(e) => error.set(Some(e)),
+                }
+            }
+        };
+
+        rect()
+            .width(Size::fill())
+            .spacing(8.)
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .spacing(8.)
+                    .cross_align(Alignment::center())
+                    .child(
+                        Input::new(text)
+                            .width(Size::flex(1.))
+                            .placeholder("Add a label")
+                            .on_submit({
+                                let mut save = save.clone();
+                                move |_: String| save()
+                            }),
+                    )
+                    .maybe(changed, |el| {
+                        el.child(
+                            button()
+                                .filled()
+                                .on_press(move |_| save())
+                                .child(if typed.is_empty() { "Remove" } else { "Save" }),
+                        )
+                    }),
+            )
+            .maybe_child(error.read().clone().map(|e| notice(e, NEGATIVE)))
     }
 }

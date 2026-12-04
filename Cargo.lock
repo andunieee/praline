@@ -2848,9 +2848,9 @@ dependencies = [
 
 [[package]]
 name = "freya-cop"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a3dcd633094c4a2c7bd2e450dd9d3c438beb198679f6e81c3ed95c36b2e0283"
+checksum = "6c3a7d7f60cf1ccd766cdd04d66b4a44c33ce2edae9ac2851490e42292d5ed64"
 dependencies = [
  "async-channel",
  "base64 0.22.1",

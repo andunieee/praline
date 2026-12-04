@@ -67,10 +67,11 @@ impl Component for OrderScreen {
                             if metadata.is_some() {
                                 remember(&engine, &mut session);
                             }
-                            metadata.map(|m| (session.uri().clone(), m))
+                            metadata
+                                .map(|m| (session.session().to_owned(), session.uri().clone(), m))
                         };
-                        if let Some((uri, metadata)) = seen {
-                            if let Err(e) = engine.saw_contact(&uri, &metadata) {
+                        if let Some((id, uri, metadata)) = seen {
+                            if let Err(e) = engine.saw_metadata(&id, &uri, &metadata) {
                                 tracing::warn!("keeping the contact of {uri}: {e}");
                             }
                             return;
@@ -552,9 +553,12 @@ impl Component for ReceiveCard {
                         .invoice_for_offer(
                             &chosen,
                             request.amount_sat,
-                            request.description.clone(),
                             None,
-                            peer,
+                            PaymentNotes {
+                                memo: request.description.clone(),
+                                peer,
+                                cop_session: Some(session.borrow().session().to_owned()),
+                            },
                         )
                         .await;
                     bump(refresh);

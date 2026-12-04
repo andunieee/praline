@@ -685,6 +685,20 @@ impl Component for TxRow {
             _ => fmt::signed_sats(tx.amount_sat, tx.kind.incoming()),
         };
         let status = tx_status_pill(tx.status);
+        // Who it was with, under the title unless the title already says it.
+        let peer = tx.peer.clone().filter(|p| p != tx.title());
+        let mut details: Vec<String> = peer.into_iter().collect();
+        if self.show_mint {
+            details.push(tx.mint_name.clone());
+        }
+        details.push(fmt::relative(tx.at));
+        // Someone's: their picture, unless it failed and the failure is what to see.
+        let badge = match (&tx.peer, tx.status) {
+            (Some(peer), status) if status != TxStatus::Failed => {
+                avatar(tx.icon.as_deref(), peer, 40.)
+            }
+            _ => icon_badge(glyph, 40., tint, tint.with_a(36)).into_element(),
+        };
         let selected = use_consume::<SelectedTx>().0;
         let id = tx.id.clone();
 
@@ -703,7 +717,7 @@ impl Component for TxRow {
                     let _ = RouterContext::get().push(Route::Transaction);
                 }
             })
-            .child(icon_badge(glyph, 40., tint, tint.with_a(36)))
+            .child(badge)
             .child(
                 rect()
                     .width(Size::flex(1.))
@@ -734,7 +748,7 @@ impl Component for TxRow {
                             .font_size(15.)
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
-                            .text(tx.description.clone()),
+                            .text(tx.title().to_owned()),
                     )
                     .child(
                         label()
@@ -742,11 +756,7 @@ impl Component for TxRow {
                             .color(colors.text_secondary)
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
-                            .text(if self.show_mint {
-                                format!("{} · {}", tx.mint_name, fmt::relative(tx.at))
-                            } else {
-                                fmt::relative(tx.at)
-                            }),
+                            .text(details.join(" · ")),
                     ),
             )
             .child(

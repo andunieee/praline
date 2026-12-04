@@ -6,11 +6,11 @@ use hypereffect::Metadata;
 
 use super::{
     Engine,
-    store::{Contact, ContactUri, unix_now},
+    store::{Contact, ContactUri, SessionMetadata, SessionMetadataId, unix_now},
 };
 
 /// Text worth showing: not missing, not blank.
-fn given(text: &Option<String>) -> Option<String> {
+pub(super) fn given(text: &Option<String>) -> Option<String> {
     text.as_deref()
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -18,7 +18,7 @@ fn given(text: &Option<String>) -> Option<String> {
 }
 
 impl Contact {
-    fn new(uri: &CopUri) -> Self {
+    pub(super) fn new(uri: &CopUri) -> Self {
         Self {
             uri: ContactUri(uri.to_string()),
             name: None,
@@ -102,9 +102,25 @@ impl Engine {
             .map_err(|e| e.to_string())
     }
 
-    /// A session to `uri` got its first `metadata`: unless the URI is for one flow only, its
-    /// server is suggested as a contact, or the contact it is takes what it says of itself now.
-    pub fn saw_contact(&self, uri: &CopUri, metadata: &Metadata) -> Result<(), String> {
+    /// The COP session `session` to `uri` got its first `metadata`: it is kept for the session,
+    /// and unless the URI is for one flow only its server is suggested as a contact, or the
+    /// contact it is takes what it says of itself now.
+    pub fn saw_metadata(
+        &self,
+        session: &str,
+        uri: &CopUri,
+        metadata: &Metadata,
+    ) -> Result<(), String> {
+        self.0
+            .db
+            .session_metadatas()
+            .upsert(&SessionMetadata {
+                session: SessionMetadataId(session.to_owned()),
+                name: metadata.name.clone(),
+                description: metadata.description.clone(),
+                icon: metadata.icon.clone(),
+            })
+            .map_err(|e| e.to_string())?;
         let mode = metadata.extra.get("mode").and_then(|m| Mode::parse(m));
         if mode == Some(Mode::SingleUse) {
             return Ok(());

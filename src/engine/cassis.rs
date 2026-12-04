@@ -108,7 +108,8 @@ fn pick_routes(per_mint: Vec<Vec<RouteChoice>>, max: usize) -> Vec<RouteChoice> 
 pub struct PaymentNotes {
     /// Who it is paid to, as the server called itself.
     pub peer: Option<String>,
-    /// Shown in place of the invoice's description.
+    /// When paying, the payer's label for it, shown in place of the invoice's description. When
+    /// issuing an invoice, its description.
     pub memo: Option<String>,
     /// The COP session it is paid in.
     pub cop_session: Option<String>,
@@ -386,7 +387,7 @@ impl Engine {
             let before = engine.balance(&mint_url).await?;
 
             let mut row = CassisTx {
-                description: notes.memo.or_else(|| offer.description.clone()),
+                description: offer.description.clone(),
                 peer: notes.peer,
                 cop_session: notes.cop_session.map(CopSessionId),
                 ..CassisTx::pending(
@@ -403,6 +404,10 @@ impl Engine {
                 .cassis_txes()
                 .upsert(&row)
                 .map_err(|e| e.to_string())?;
+            // The payer's note is their label for it: the invoice's description stays.
+            if notes.memo.is_some() {
+                engine.set_label(&row.payment_hash.0, notes.memo)?;
+            }
 
             // The HTLC is funded from the mint's cdk wallet, see [`CdkWallet`].
             let node = &engine.0.node;
@@ -488,17 +493,17 @@ impl Engine {
     }
 
     /// Make the invoice that answers an `invoicerequest` offering `amount_sat`, payable at any
-    /// of the mints at `mint_urls`. Returns it as the JSON to send back.
+    /// of the mints at `mint_urls`, with `notes` for the history (the memo is the invoice's
+    /// description). Returns it as the JSON to send back.
     pub async fn invoice_for_offer(
         &self,
         mint_urls: &[String],
         amount_sat: u64,
-        memo: Option<String>,
         expires_in: Option<u64>,
-        peer: Option<String>,
+        notes: PaymentNotes,
     ) -> Result<Value, String> {
         let invoice = self
-            .issue_invoice(mint_urls, amount_sat, memo, expires_in, peer)
+            .issue_invoice(mint_urls, amount_sat, expires_in, notes)
             .await?;
         serde_json::to_value(&invoice).map_err(|e| e.to_string())
     }
@@ -514,15 +519,16 @@ impl Engine {
         Some(row.status)
     }
 
-    /// Make an invoice for `amount_sat`, payable at any of the mints at `mint_urls`.
+    /// Make an invoice for `amount_sat`, payable at any of the mints at `mint_urls`. The notes
+    /// come back with the payment, for the history: the memo is also the invoice's description.
     pub(super) async fn issue_invoice(
         &self,
         mint_urls: &[String],
         amount_sat: u64,
-        memo: Option<String>,
         expires_in: Option<u64>,
-        peer: Option<String>,
+        notes: PaymentNotes,
     ) -> Result<Invoice, String> {
+        let memo = notes.memo;
         let networks = mint_urls
             .iter()
             .map(|url| cassis_network(url).ok_or(format!("{} is not on Cassis", host_of(url))))
@@ -539,7 +545,8 @@ impl Engine {
                     amount_msat: amount_sat * 1000,
                     expires_at,
                     memo: memo.clone(),
-                    peer,
+                    peer: notes.peer,
+                    session: notes.cop_session,
                 },
             )?;
             // Nothing of the invoice is kept: the metadata brings it back with the payment.

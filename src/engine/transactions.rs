@@ -15,10 +15,12 @@ use cdk::{
 
 use super::{
     Engine, chain,
+    contacts::given,
     mints::{DepositStatus, deposit_status, host_of, is_onchain, waiting},
     proofs::LockedProofView,
     store::{
-        CassisDirection, CassisStatus, CassisTx, CassisTxHash, CopSession, DepositRecord, RouteHop,
+        CassisDirection, CassisStatus, CassisTx, CassisTxHash, Contact, CopSession, Db,
+        DepositRecord, RouteHop, SessionMetadata, TxLabel, TxLabelId,
     },
 };
 
@@ -124,8 +126,80 @@ pub struct TxView {
     pub amount_sat: u64,
     pub fee_sat: u64,
     pub description: String,
+    /// The user's own label for it.
+    pub label: Option<String>,
+    /// Who a Cassis payment was with, see [`Peers`].
+    pub peer: Option<String>,
+    /// Their icon, when the COP session it was made in has one to show.
+    pub icon: Option<String>,
     pub at: u64,
     pub status: TxStatus,
+}
+
+impl TxView {
+    /// What it is called in lists: the user's label, else its description.
+    pub fn title(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.description)
+    }
+}
+
+/// Who the Cassis payments were with: the name the user gave the contact of the COP session a
+/// payment was made in, else what the session's server said of itself, else the peer the payment
+/// noted. The icon is the session's, unless the user hid the contact's.
+struct Peers {
+    sessions: HashMap<String, CopSession>,
+    metadata: HashMap<String, SessionMetadata>,
+    contacts: HashMap<String, Contact>,
+}
+
+impl Peers {
+    fn load(db: &Db) -> Result<Self, String> {
+        let e = |e: orangedb::Error| e.to_string();
+        Ok(Self {
+            sessions: (db.cop_sessions().all().map_err(e)?.into_iter())
+                .map(|s| (s.id.0.clone(), s))
+                .collect(),
+            metadata: (db.session_metadatas().all().map_err(e)?.into_iter())
+                .map(|m| (m.session.0.clone(), m))
+                .collect(),
+            contacts: (db.contacts().all().map_err(e)?.into_iter())
+                .map(|c| (c.uri.0.clone(), c))
+                .collect(),
+        })
+    }
+
+    /// The name and icon of who `t` was with.
+    fn of(&self, t: &CassisTx) -> (Option<String>, Option<String>) {
+        let session = t
+            .cop_session
+            .as_ref()
+            .and_then(|id| self.sessions.get(&id.0));
+        let metadata = session.and_then(|s| self.metadata.get(&s.id.0));
+        let contact = session.and_then(|s| self.contacts.get(&s.uri));
+        let name = contact
+            .and_then(|c| given(&c.own_name))
+            .or_else(|| metadata.and_then(|m| given(&m.name)))
+            .or_else(|| session.and_then(|s| given(&s.name)))
+            .or_else(|| given(&t.peer));
+        let icon = match contact {
+            Some(c) if c.hide_icon => None,
+            _ => metadata
+                .and_then(|m| given(&m.icon))
+                .or_else(|| contact.and_then(|c| given(&c.icon))),
+        };
+        (name, icon)
+    }
+}
+
+/// The user's labels, by transaction.
+fn labels(db: &Db) -> Result<HashMap<String, String>, String> {
+    Ok(db
+        .tx_labels()
+        .all()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|l| (l.tx.0, l.label))
+        .collect())
 }
 
 /// A token sent and not claimed yet.
@@ -148,8 +222,6 @@ pub struct TxDetail {
     pub payment_request: Option<String>,
     /// What proves a withdrawal was paid: the preimage of its invoice.
     pub payment_proof: Option<String>,
-    /// The merchant or server of a Cassis payment, as it called itself.
-    pub peer: Option<String>,
     pub error: Option<String>,
     /// The hops a Cassis payment was sent over, and the one it failed at.
     pub route: Vec<RouteHop>,
@@ -195,6 +267,9 @@ fn cdk_view(t: &Transaction) -> TxView {
             .clone()
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| fallback.to_owned()),
+        label: None,
+        peer: None,
+        icon: None,
         at: t.timestamp,
         status: match t.status {
             TransactionStatus::Pending => TxStatus::Pending,
@@ -229,22 +304,23 @@ fn deposit_view(quote: &MintQuote, record: Option<&DepositRecord>) -> TxView {
         },
         fee_sat: 0,
         description,
+        label: None,
+        peer: None,
+        icon: None,
         at: record.map_or(quote.updated_at, |r| r.created_at),
         status: TxStatus::Pending,
     }
 }
 
-fn cassis_view(t: &CassisTx) -> TxView {
+fn cassis_view(t: &CassisTx, peers: &Peers) -> TxView {
     let kind = match t.direction {
         CassisDirection::Sent => TxKind::CassisSent,
         CassisDirection::Received => TxKind::CassisReceived,
     };
-    let description = match (&t.description, &t.peer) {
-        (Some(d), Some(p)) if !d.is_empty() => format!("{p}: {d}"),
-        (Some(d), None) if !d.is_empty() => d.clone(),
-        (_, Some(p)) => p.clone(),
-        _ => "Cassis payment".to_owned(),
-    };
+    let (peer, icon) = peers.of(t);
+    let description = given(&t.description)
+        .or_else(|| peer.clone())
+        .unwrap_or_else(|| "Cassis payment".to_owned());
     TxView {
         id: t.payment_hash.0.clone(),
         kind,
@@ -253,6 +329,9 @@ fn cassis_view(t: &CassisTx) -> TxView {
         amount_sat: t.amount_sat,
         fee_sat: t.fee_sat,
         description,
+        label: None,
+        peer,
+        icon,
         at: t.at,
         status: match t.status {
             CassisStatus::Pending if t.error.is_some() => TxStatus::LikelyFailed,
@@ -301,7 +380,8 @@ impl Engine {
                 })
                 .map(cdk_view)
                 .collect();
-            views.extend(cassis.iter().map(cassis_view));
+            let peers = Peers::load(&engine.0.db)?;
+            views.extend(cassis.iter().map(|t| cassis_view(t, &peers)));
             // The deposits not received yet: their quotes are all the wallet has of them.
             let quotes = WalletDatabase::get_mint_quotes(&engine.0.store)
                 .await
@@ -314,6 +394,10 @@ impl Engine {
                     })
                     .map(|q| deposit_view(q, engine.deposit_record(&q.id).as_ref())),
             );
+            let labels = labels(&engine.0.db)?;
+            for view in &mut views {
+                view.label = labels.get(&view.id).cloned();
+            }
             views.sort_by_key(|v| std::cmp::Reverse(v.at));
             Ok(views)
         })
@@ -322,6 +406,23 @@ impl Engine {
 
     /// The transaction `id` of a list, with all there is to know of it.
     pub async fn transaction(&self, id: &str) -> Result<TxDetail, String> {
+        let mut detail = self.transaction_found(id).await?;
+        detail.view.label = labels(&self.0.db)?.remove(id);
+        Ok(detail)
+    }
+
+    /// Give a transaction the user's own `label`, or take it away with `None`.
+    pub fn set_label(&self, id: &str, label: Option<String>) -> Result<(), String> {
+        let key = TxLabelId(id.to_owned());
+        let labels = self.0.db.tx_labels();
+        match label.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()) {
+            Some(label) => labels.upsert(&TxLabel { tx: key, label }).map(|_| ()),
+            None => labels.delete(key).map(|_| ()),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    async fn transaction_found(&self, id: &str) -> Result<TxDetail, String> {
         let (engine, id) = (self.clone(), id.to_owned());
         self.run(async move {
             if let Some(t) = engine
@@ -366,10 +467,9 @@ impl Engine {
                 cashu.sort_by_key(|v| v.at);
                 return Ok(TxDetail {
                     onchain: false,
-                    view: cassis_view(&t),
+                    view: cassis_view(&t, &Peers::load(&engine.0.db)?),
                     payment_request: None,
                     payment_proof: None,
-                    peer: t.peer,
                     error: t.error.or(t.hop_error),
                     route: t.route,
                     failed_hop: t.failed_hop,
@@ -416,7 +516,6 @@ impl Engine {
                 view: cdk_view(&t),
                 payment_request: t.payment_request.clone(),
                 payment_proof: t.payment_proof.clone(),
-                peer: None,
                 error: None,
                 route: Vec::new(),
                 failed_hop: None,
@@ -533,5 +632,71 @@ impl Engine {
             chain::transaction(address, txid).await
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::store::{CopSessionId, SessionMetadataId};
+
+    const URI: &str = "cop://5f1c9d0a5f1c9d0a5f1c9d0a5f1c9d0a5f1c9d0a5f1c9d0a5f1c9d0a2e1f0a9b";
+
+    fn paid(session: Option<&str>, peer: Option<&str>) -> CassisTx {
+        CassisTx {
+            peer: peer.map(str::to_owned),
+            cop_session: session.map(|s| CopSessionId(s.to_owned())),
+            ..CassisTx::pending(
+                "ab".into(),
+                "https://mint.example".into(),
+                CassisDirection::Sent,
+                21,
+                0,
+            )
+        }
+    }
+
+    fn peers(contact: Option<Contact>) -> Peers {
+        let session = CopSession {
+            id: CopSessionId("s".into()),
+            uri: URI.into(),
+            name: Some("Old name".into()),
+            last_opened: 0,
+        };
+        let metadata = SessionMetadata {
+            session: SessionMetadataId("s".into()),
+            name: Some("Luigi's".into()),
+            description: None,
+            icon: Some("https://luigi.example/icon.png".into()),
+        };
+        Peers {
+            sessions: HashMap::from([("s".to_owned(), session)]),
+            metadata: HashMap::from([("s".to_owned(), metadata)]),
+            contacts: contact.map(|c| (c.uri.0.clone(), c)).into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn a_payment_is_with_its_contact_then_its_session_then_its_peer() {
+        let icon = Some("https://luigi.example/icon.png".to_owned());
+        assert_eq!(
+            peers(None).of(&paid(Some("s"), Some("Noted"))),
+            (Some("Luigi's".into()), icon.clone())
+        );
+        let mut contact = Contact::new(&freya_cop::CopUri::parse(URI).unwrap());
+        contact.own_name = Some("Pizza".into());
+        assert_eq!(
+            peers(Some(contact.clone())).of(&paid(Some("s"), None)),
+            (Some("Pizza".into()), icon)
+        );
+        contact.hide_icon = true;
+        assert_eq!(
+            peers(Some(contact)).of(&paid(Some("s"), None)),
+            (Some("Pizza".into()), None)
+        );
+        assert_eq!(
+            peers(None).of(&paid(None, Some("Noted"))),
+            (Some("Noted".into()), None)
+        );
     }
 }

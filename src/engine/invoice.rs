@@ -1,7 +1,7 @@
 //! Cassis invoices the wallet keeps no record of.
 //!
 //! What an invoice needs to be paid is in its metadata: a version byte, a random nonce, the amount,
-//! the expiry and the memo and peer of the history. The preimage is an HMAC of those bytes under the
+//! the expiry and the memo, peer and COP session of the history. The preimage is an HMAC of those bytes under the
 //! wallet's static secret, so the payment hash commits to all of it, and no one but this wallet can
 //! work the preimage out. When a PREPARE or COMMIT brings the metadata back the wallet derives the
 //! preimage again and checks it against the payment hash, which is all it takes to know the invoice
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Inner,
     cassis::cassis_network,
-    store::{CassisDirection, CassisTx, CassisTxHash, unix_now},
+    store::{CassisDirection, CassisTx, CassisTxHash, CopSessionId, unix_now},
 };
 
 /// Tags the derivation of the static secret invoice preimages are made with.
@@ -47,6 +47,9 @@ struct Notes {
     memo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peer: Option<String>,
+    /// The COP session the invoice was asked for in, which its server knows already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
 }
 
 /// The terms of an invoice, as its metadata carries them.
@@ -56,6 +59,7 @@ pub(crate) struct Terms {
     pub expires_at: u64,
     pub memo: Option<String>,
     pub peer: Option<String>,
+    pub session: Option<String>,
 }
 
 fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
@@ -67,8 +71,9 @@ fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
     let notes = Notes {
         memo: terms.memo,
         peer: terms.peer,
+        session: terms.session,
     };
-    if notes.memo.is_some() || notes.peer.is_some() {
+    if notes.memo.is_some() || notes.peer.is_some() || notes.session.is_some() {
         bytes.extend(serde_json::to_vec(&notes).map_err(|e| e.to_string())?);
     }
     Ok(bytes)
@@ -89,6 +94,7 @@ fn decode(bytes: &[u8]) -> Option<Terms> {
         expires_at,
         memo: notes.memo,
         peer: notes.peer,
+        session: notes.session,
     })
 }
 
@@ -178,9 +184,18 @@ impl Releaser {
         else {
             return;
         };
+        // Linked to its session only if the session is still kept.
+        let cop_session = terms.session.clone().map(CopSessionId).filter(|id| {
+            inner
+                .db
+                .cop_sessions()
+                .contains(id.clone())
+                .unwrap_or(false)
+        });
         let _ = inner.db.cassis_txes().upsert(&CassisTx {
             description: terms.memo.clone(),
             peer: terms.peer.clone(),
+            cop_session,
             ..CassisTx::pending(
                 hash.0,
                 mint_url,
@@ -212,6 +227,7 @@ mod tests {
             expires_at,
             memo: Some("Two coffees".into()),
             peer: Some("Café".into()),
+            session: Some("c2Vzc2lvbg".into()),
         }
     }
 
@@ -233,6 +249,7 @@ mod tests {
         let terms = Terms {
             memo: None,
             peer: None,
+            session: None,
             ..terms(later())
         };
         let (metadata, preimage) = issue(&SECRET, terms.clone()).unwrap();

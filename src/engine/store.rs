@@ -85,6 +85,28 @@ pub mod schema {
         pub last_opened: u64,
     }
 
+    /// What a COP session's server said of itself in the first metadata of the session.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct SessionMetadata {
+        /// The id of the [`CopSession`].
+        #[id(String)]
+        pub session: SessionMetadataId,
+        pub name: Option<String>,
+        pub description: Option<String>,
+        /// The URL of its icon.
+        pub icon: Option<String>,
+    }
+
+    /// The user's own label for a transaction, of any kind, by the id of its list row.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct TxLabel {
+        #[id(String)]
+        pub tx: TxLabelId,
+        pub label: String,
+    }
+
     /// A server whose reusable `cop://` page was opened, or that was added by hand: a contact once
     /// kept, a suggestion until then. It keeps what the server says of itself next to what the
     /// user calls it instead, so either can be shown.
