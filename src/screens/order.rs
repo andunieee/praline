@@ -358,6 +358,7 @@ impl Component for PayCard {
                     peer: peer.clone(),
                     memo: (!typed.is_empty()).then_some(typed),
                     cop_session: cop_session.clone(),
+                    payer: None,
                 };
                 busy.set(true);
                 let (engine, offer) = (engine.clone(), offer.clone());
@@ -564,6 +565,7 @@ impl Component for ReceiveCard {
                                 memo: request.description.clone(),
                                 peer,
                                 cop_session: Some(session.borrow().session().to_owned()),
+                                payer: None,
                             },
                         )
                         .await;

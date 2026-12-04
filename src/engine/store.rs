@@ -107,6 +107,19 @@ pub mod schema {
         pub label: String,
     }
 
+    /// Which wallet an incoming payment came from, when its invoice was asked for on the portal:
+    /// the iroh key the wallet reached the portal from, so the portal can show it what it paid
+    /// before.
+    #[entity]
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PortalPayment {
+        /// The hex payment hash of the [`CassisTx`].
+        #[id(String)]
+        pub payment_hash: PortalPaymentHash,
+        #[index]
+        pub payer: String,
+    }
+
     /// A server whose reusable `cop://` page was opened, or that was added by hand: a contact once
     /// kept, a suggestion until then. It keeps what the server says of itself next to what the
     /// user calls it instead, so either can be shown.

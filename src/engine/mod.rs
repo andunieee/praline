@@ -558,6 +558,7 @@ mod tests {
                     memo: request.description.clone(),
                     peer: Some("demo".into()),
                     cop_session: Some(session.session().to_owned()),
+                    payer: None,
                 },
             ))
             .expect("invoice");

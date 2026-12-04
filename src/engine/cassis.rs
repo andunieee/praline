@@ -113,6 +113,8 @@ pub struct PaymentNotes {
     pub memo: Option<String>,
     /// The COP session it is paid in.
     pub cop_session: Option<String>,
+    /// When issuing an invoice on the portal, the iroh key of the wallet that asked for it.
+    pub payer: Option<String>,
 }
 
 /// An invoice that was paid.
@@ -551,6 +553,7 @@ impl Engine {
                     memo: memo.clone(),
                     peer: notes.peer,
                     session: notes.cop_session,
+                    payer: notes.payer,
                 },
             )?;
             // Nothing of the invoice is kept: the metadata brings it back with the payment.

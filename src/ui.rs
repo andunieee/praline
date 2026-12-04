@@ -579,7 +579,7 @@ impl Component for AmountKeypad {
                                 colors.text_primary
                             })
                             .text(if choosing {
-                                "Payer chooses".to_owned()
+                                "Any amount".to_owned()
                             } else {
                                 fmt::sats(value)
                             }),
@@ -593,7 +593,7 @@ impl Component for AmountKeypad {
                                 label()
                                     .font_size(13.)
                                     .color(ACCENT)
-                                    .text("Let the payer choose"),
+                                    .text("Allow any amount"),
                             )
                     }))
                     .maybe_child((!self.presets.is_empty()).then(|| {

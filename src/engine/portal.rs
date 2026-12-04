@@ -16,6 +16,10 @@
 //! A payer can change the parameters of a link, but all that gets them is an invoice for what they
 //! asked for: what was received is what the invoices say, never what the link said.
 //!
+//! The invoices note the iroh key of the wallet that asked for them, so the page of the custom
+//! amount flow can list what that wallet paid before: a Praline payer reaches each server from a
+//! key of its own for it, so that is the same wallet coming back.
+//!
 //! TODO: the other way to receive, a gateway invoice. When a gateway and a preimage server are set
 //! in the settings (as iroh URIs), have the gateway issue the invoice (the simple flow of
 //! `../cassis/cassis-gateway`, with the payee online, not the delegated one), so a payer can pay it
@@ -27,7 +31,7 @@ use cassis_core::{Invoice, sats_for_msat};
 use hypereffect::{
     Action, Handler, Metadata, RendererMessage, ServerMessage, json,
     message::{encode_line, parse_line},
-    vtree::{self, button, column, input, notice, text},
+    vtree::{self, button, card, column, input, list, notice, row, text},
 };
 use iroh::{
     Endpoint,
@@ -35,7 +39,12 @@ use iroh::{
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::{Engine, PaymentNotes, cassis::cassis_network, mints::host_of, store::CassisStatus};
+use super::{
+    Engine, PaymentNotes,
+    cassis::cassis_network,
+    mints::host_of,
+    store::{CassisStatus, CassisTx, CassisTxHash},
+};
 
 const ALPN: &[u8] = b"cassis-order";
 /// What the portal calls itself, to the payer.
@@ -122,6 +131,7 @@ impl Engine {
         };
         let mut flow = PortalFlow {
             engine: self,
+            payer: connection.remote_id().to_string(),
             send,
             page: None,
             watcher: None,
@@ -219,8 +229,30 @@ impl Engine {
         })
     }
 
-    /// Issue the invoice for a link, and file it under the link's request.
-    async fn link_invoice(&self, ask: &Ask, amount_sat: u64) -> Result<Invoice, String> {
+    /// What the wallet with the iroh key `payer` paid on the portal, newest first.
+    fn payments_from(&self, payer: &str) -> Vec<CassisTx> {
+        let db = &self.0.db;
+        let Ok(paid) = db.portal_payments().by_payer(payer.to_owned()) else {
+            return Vec::new();
+        };
+        let mut payments: Vec<CassisTx> = paid
+            .into_iter()
+            .filter_map(|p| db.cassis_txes().get(CassisTxHash(p.payment_hash.0)).ok()?)
+            .filter(|tx| tx.status == CassisStatus::Done)
+            .collect();
+        payments.sort_by_key(|tx| std::cmp::Reverse(tx.at));
+        payments.truncate(HISTORY);
+        payments
+    }
+
+    /// Issue the invoice the wallet `payer` asked for on a link, and file it under the link's
+    /// request.
+    async fn link_invoice(
+        &self,
+        ask: &Ask,
+        amount_sat: u64,
+        payer: &str,
+    ) -> Result<Invoice, String> {
         let invoice = self
             .issue_invoice(
                 &ask.mint_urls,
@@ -228,6 +260,7 @@ impl Engine {
                 None,
                 PaymentNotes {
                     memo: ask.description.clone(),
+                    payer: Some(payer.to_owned()),
                     ..PaymentNotes::default()
                 },
             )
@@ -252,12 +285,16 @@ enum Status {
     None,
     Error(String),
     Sent(u64),
-    Paid(u64),
 }
+
+/// How many of a payer's payments the page lists.
+const HISTORY: usize = 10;
 
 /// One payer on the portal.
 struct PortalFlow {
     engine: Engine,
+    /// The iroh key of the payer's wallet.
+    payer: String,
     send: SendStream,
     /// The page the payer was last sent.
     page: Option<vtree::Node>,
@@ -290,6 +327,12 @@ impl PortalFlow {
             .await?;
         self.page = Some(new);
         Ok(())
+    }
+
+    /// Draw the page of a custom amount flow, with what the payer paid before.
+    async fn show(&mut self, ask: &Ask, status: &Status) -> Result<(), String> {
+        let payments = self.engine.payments_from(&self.payer);
+        self.redraw(page(ask, status, &payments)).await
     }
 
     async fn send_invoice(&mut self, invoice: &Invoice, memo: Option<&str>) -> Result<(), String> {
@@ -334,7 +377,7 @@ impl PortalFlow {
         match ask.amount_sat {
             // Simple: the invoice straight away, and no page.
             Some(sats) => {
-                let invoice = self.engine.link_invoice(&ask, sats).await?;
+                let invoice = self.engine.link_invoice(&ask, sats, &self.payer).await?;
                 self.send_invoice(&invoice, ask.description.as_deref())
                     .await?;
                 self.drain(&mut lines).await
@@ -344,7 +387,7 @@ impl PortalFlow {
                 let (paid_tx, mut paid_rx) = tokio::sync::mpsc::unbounded_channel();
                 self.send(ServerMessage::signal(json!({"pay": {"amount": ""}})).to_line())
                     .await?;
-                self.redraw(page(&ask, &Status::None)).await?;
+                self.show(&ask, &Status::None).await?;
                 loop {
                     tokio::select! {
                         line = lines.next_line() => {
@@ -355,8 +398,9 @@ impl PortalFlow {
                                 self.action(&ask, action, &paid_tx).await?;
                             }
                         }
-                        Some(sats) = paid_rx.recv() => {
-                            self.redraw(page(&ask, &Status::Paid(sats))).await?;
+                        // The payment shows at the top of the list.
+                        Some(()) = paid_rx.recv() => {
+                            self.show(&ask, &Status::None).await?;
                         }
                     }
                 }
@@ -381,7 +425,7 @@ impl PortalFlow {
         &mut self,
         ask: &Ask,
         action: Action,
-        paid: &tokio::sync::mpsc::UnboundedSender<u64>,
+        paid: &tokio::sync::mpsc::UnboundedSender<()>,
     ) -> Result<(), String> {
         if action.name != "continue" {
             tracing::debug!("portal: unknown action {}", action.name);
@@ -389,19 +433,16 @@ impl PortalFlow {
         }
         let Some(sats) = amount_of(action.signal("pay.amount")) else {
             return self
-                .redraw(page(
-                    ask,
-                    &Status::Error("Type how many sats to pay.".into()),
-                ))
+                .show(ask, &Status::Error("Type how many sats to pay.".into()))
                 .await;
         };
-        let invoice = match self.engine.link_invoice(ask, sats).await {
+        let invoice = match self.engine.link_invoice(ask, sats, &self.payer).await {
             Ok(invoice) => invoice,
-            Err(error) => return self.redraw(page(ask, &Status::Error(error))).await,
+            Err(error) => return self.show(ask, &Status::Error(error)).await,
         };
         self.send_invoice(&invoice, ask.description.as_deref())
             .await?;
-        self.redraw(page(ask, &Status::Sent(sats))).await?;
+        self.show(ask, &Status::Sent(sats)).await?;
 
         // Only the last invoice sent is watched: the page speaks of that one.
         if let Some(watcher) = self.watcher.take() {
@@ -415,7 +456,7 @@ impl PortalFlow {
         self.watcher = Some(tokio::spawn(async move {
             while super::store::unix_now() < expires_at {
                 if engine.payment_status(&hash) == Some(CassisStatus::Done) {
-                    let _ = paid.send(sats);
+                    let _ = paid.send(());
                     return;
                 }
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -425,8 +466,8 @@ impl PortalFlow {
     }
 }
 
-/// The page of a custom amount flow.
-fn page(ask: &Ask, status: &Status) -> vtree::Node {
+/// The page of a custom amount flow, with the `payments` the payer made before.
+fn page(ask: &Ask, status: &Status, payments: &[CassisTx]) -> vtree::Node {
     let status = match status {
         Status::None => None,
         Status::Error(error) => Some(notice("status").variant("failure").text(error.as_str())),
@@ -434,11 +475,6 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
             notice("status")
                 .variant("info")
                 .text(format!("Pay the invoice for {sats} sats in your wallet.")),
-        ),
-        Status::Paid(sats) => Some(
-            notice("status")
-                .variant("success")
-                .text(format!("Paid {sats} sats, thank you!")),
         ),
     };
     column("page")
@@ -462,6 +498,24 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
                 .label("Continue")
                 .on_press(Handler::action("continue")),
         )
+        .children((!payments.is_empty()).then(|| history(payments)))
+}
+
+/// The list of what the payer paid before.
+fn history(payments: &[CassisTx]) -> vtree::Node {
+    card("history")
+        .set("title", "Your payments")
+        .child(list("payments").children(payments.iter().map(|tx| {
+            let id = format!("paid-{}", tx.payment_hash.0);
+            let when = match &tx.description {
+                Some(description) => format!("{} · {description}", crate::fmt::when(tx.at)),
+                None => crate::fmt::when(tx.at),
+            };
+            row(id.clone())
+                .set("justify", "between")
+                .child(text(format!("{id}-when")).variant("caption").text(when))
+                .child(text(format!("{id}-amount")).text(crate::fmt::sats(tx.amount_sat)))
+        })))
 }
 
 #[cfg(test)]
