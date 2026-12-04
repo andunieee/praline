@@ -6,13 +6,13 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-freya = { version = "0.6.0-alpha.1", features = [
+freya = { version = "0.6.0-alpha.3", features = [
   "router",
   "material-design",
   "icons-lucide",
   "engine",
 ] }
-freya-winit = "0.6.0-alpha.1"
+freya-winit = "0.6.0-alpha.3"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rqrr = { version = "0.11", default-features = false }
 ur = "0.5.2"
@@ -20,10 +20,10 @@ getrandom = "0.3"
 async-io = "2"
 async-channel = "2"
 log = "0.4"
-freya-hypereffect = "0.2.3"
-freya-cop = "0.3.0"
+freya-hypereffect = "0.3.0"
+freya-cop = "0.4.0"
 iroh = "1.0.3"
-hypereffect = "0.7.0"
+hypereffect = "0.8.0"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130" }
 cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", features = ["cashu"] }
 cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", default-features = false, features = ["cashu"] }
@@ -49,7 +49,7 @@ env_logger = "0.11"
 android_logger = "0.15"
 jni = "0.22"
 # Already built by Freya; its events hand the soft keyboard's text to inputs.
-freya-core = "=0.6.0-alpha.1"
+freya-core = "=0.6.0-alpha.3"
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 
 [lib]
@@ -60,8 +60,3 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "praline"
 path = "src/main.rs"
-
-# freya-cop from the local checkout, which dials from the node's per-peer endpoints, until it is
-# released.
-[patch.crates-io]
-freya-cop = { path = "../freya-cop" }
