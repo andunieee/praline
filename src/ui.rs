@@ -1,9 +1,15 @@
-use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use std::{rc::Rc, time::Duration};
+
+use freya::{
+    clipboard::Clipboard, elements::image::ImageHandle, engine::prelude::AlphaType, icons::lucide,
+    prelude::*, router::RouterContext,
+};
 use qrcode::{QrCode, render::svg};
 
 use crate::{
+    animated,
     app::Route,
-    engine::{Engine, TxKind, TxStatus, TxView},
+    engine::{Engine, TxKind, TxStatus, TxView, token_proofs},
     fmt,
     state::{Refresh, SelectedTx},
 };
@@ -312,7 +318,52 @@ pub fn qr_svg(data: &str) -> Option<Bytes> {
     Some(Bytes::from(image))
 }
 
-/// A QR code of `data`, and a row that copies it.
+/// How long each frame of an animated code is shown, as the reference wallets show it.
+const FRAME_TIME: Duration = Duration::from_millis(150);
+
+/// The frames of an animated code, compared by identity.
+#[derive(Clone)]
+struct Frames(Rc<Vec<ImageHandle>>);
+
+impl PartialEq for Frames {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// A cashu token as an animated code (NUT-16), if it holds more than 2 proofs or is too long for
+/// one code. Anything else is shown as one code.
+fn animated_token(data: &str) -> Option<Frames> {
+    let proofs = token_proofs(data)?;
+    if proofs <= 2 && QrCode::new(data.as_bytes()).is_ok() {
+        return None;
+    }
+    let frames: Vec<_> = animated::parts(data)
+        .iter()
+        .filter_map(|part| qr_image(part))
+        .collect();
+    (!frames.is_empty()).then(|| Frames(Rc::new(frames)))
+}
+
+/// `data` as a QR code, a pixel a module with its quiet zone around, to be scaled up sharply.
+fn qr_image(data: &str) -> Option<ImageHandle> {
+    const QUIET: usize = 4;
+    let code = QrCode::new(data.as_bytes()).ok()?;
+    let width = code.width();
+    let side = width + 2 * QUIET;
+    let mut rgba = vec![255; side * side * 4];
+    for (i, module) in code.to_colors().into_iter().enumerate() {
+        if module == qrcode::Color::Dark {
+            let at = ((i / width + QUIET) * side + i % width + QUIET) * 4;
+            rgba[at..at + 3].fill(0);
+        }
+    }
+    let side = side as u32;
+    ImageHandle::from_rgba(side, side, Bytes::from(rgba), AlphaType::Opaque)
+}
+
+/// A QR code of `data`, and a row that copies it. A token too large for one code is shown as an
+/// animated one.
 #[derive(PartialEq)]
 pub struct QrCard {
     pub data: String,
@@ -325,7 +376,21 @@ impl Component for QrCard {
         let data = self.data.clone();
         let qr = use_memo({
             let data = self.data.clone();
-            move || qr_svg(&data)
+            move || animated().is_none().then(|| qr_svg(&data)).flatten()
+        });
+        let mut frame = use_state(|| 0usize);
+        use_future(move || {
+            let count = animated().map_or(0, |frames| frames.0.len());
+            async move {
+                if count == 0 {
+                    return;
+                }
+                loop {
+                    async_io::Timer::after(FRAME_TIME).await;
+                    let next = (*frame.peek() + 1) % count;
+                    frame.set(next);
+                }
+            }
         });
 
         rect()
@@ -347,10 +412,23 @@ impl Component for QrCard {
             )
             .child(
                 rect()
+        let animated = use_memo({
+            let data = self.data.clone();
+            move || animated_token(&data)
+        });
                     .horizontal()
                     .width(Size::fill())
                     .content(Content::flex())
                     .cross_align(Alignment::center())
+        let shown = animated()
+            .and_then(|frames| frames.0.get(frame() % frames.0.len()).cloned())
+            .map(|handle| {
+                image(handle)
+                    .width(Size::px(260.))
+                    .height(Size::px(260.))
+                    .sampling_mode(SamplingMode::Nearest)
+                    .into_element()
+            });
                     .spacing(10.)
                     .padding((12., 14.))
                     .corner_radius(14.)
@@ -361,6 +439,7 @@ impl Component for QrCard {
                         copied.set(true);
                     })
                     // Whole, so it can be checked against what the payer sees: it wraps anywhere,
+                    .maybe_child(shown)
                     // having no spaces to wrap at.
                     .child(
                         label()

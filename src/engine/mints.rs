@@ -794,6 +794,14 @@ fn bare_token(token: &str) -> &str {
         .map_or(token, |_| token[6..].trim_start_matches('/'))
 }
 
+/// How many proofs a token holds, if it is one.
+pub fn token_proofs(token: &str) -> Option<usize> {
+    Some(match parse_token(token).ok()? {
+        Token::TokenV3(t) => t.token.iter().map(|t| t.proofs.len()).sum(),
+        Token::TokenV4(t) => t.token.iter().map(|t| t.proofs.len()).sum(),
+    })
+}
+
 fn parse_token(token: &str) -> Result<Token, String> {
     Token::from_str(bare_token(token)).map_err(|e| format!("not a cashu token: {e}"))
 }

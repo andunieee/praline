@@ -1,5 +1,44 @@
 //! Animated QR codes: a text too long for one code, shown as a loop of BC-UR parts
-//! (`ur:bytes/3-9/…`). Cashu wallets show long tokens this way.
+//! (`ur:bytes/3-9/…`). Cashu wallets show long tokens this way (NUT-16), the text being a CBOR
+//! byte string, as the reference `bc-ur` library makes it.
+
+// Only Android scans, so elsewhere only the encoder is used.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
+/// The most bytes of the text one part carries, as the reference wallets show it.
+const PART_BYTES: usize = 150;
+
+/// The parts that show `text` as an animated code, to be shown in a loop. Each fragment comes
+/// once alone, then once mixed into others, which makes up for frames the camera misses.
+pub fn parts(text: &str) -> Vec<String> {
+    let Ok(mut encoder) = ur::Encoder::bytes(&cbor(text.as_bytes()), PART_BYTES) else {
+        return Vec::new();
+    };
+    let count = encoder.fragment_count() * 2;
+    (0..count)
+        // Capitals, which QR codes hold more compactly; parts read the same either way.
+        .filter_map(|_| {
+            encoder
+                .next_part()
+                .ok()
+                .map(|part| part.to_ascii_uppercase())
+        })
+        .collect()
+}
+
+/// `data` as a CBOR byte string.
+fn cbor(data: &[u8]) -> Vec<u8> {
+    let len = data.len() as u64;
+    let mut out = match len {
+        0..=23 => vec![0x40 | len as u8],
+        24..=0xff => vec![0x58, len as u8],
+        0x100..=0xffff => [&[0x59][..], &(len as u16).to_be_bytes()].concat(),
+        0x1_0000..=0xffff_ffff => [&[0x5a][..], &(len as u32).to_be_bytes()].concat(),
+        _ => [&[0x5b][..], &len.to_be_bytes()].concat(),
+    };
+    out.extend_from_slice(data);
+    out
+}
 
 /// What a scanned code adds up to.
 #[derive(Debug, PartialEq)]
@@ -85,13 +124,6 @@ mod tests {
 
     const TOKEN: &str = "cashuBo2FteBtodHRwczovL3Rlc3RudXQuY2FzaHUuc3BhY2VhdWNzYXRhdIGiYWlIAJofKTJT5B5hcIOkYWEBYXN4QDdlZjg0ZDU4ZDNlNWYzMzRjNzQ0YmZiYmRmYmI0ZDZiODU2MzE3NDc0NmQ1ZjNlOTE2NmNlM2ZjYmVmYmIwZmZhY1ghAkzR8uTTE6P0aC2IFV4hZjuXK3fOkPxe1GCSnqhB9gDgYWSjYWVYIGu8FYGvoyAFv6qy2Uv0SikCXCq2FGT8pkS7bfPOUSq5YXNYIMXcmaJLHVvxdPNs5HcBC4hO3hMPXtEcCLsNkg1ydFamYXJYIIM4zxSFuK7wo1kAiZDGzsE4QmJE9pWqQUbuYpTRP9hj";
 
-    fn cbor(data: &[u8]) -> Vec<u8> {
-        let mut out = vec![0x59];
-        out.extend_from_slice(&u16::try_from(data.len()).unwrap().to_be_bytes());
-        out.extend_from_slice(data);
-        out
-    }
-
     #[test]
     fn plain_codes_pass_through() {
         let mut assembler = Assembler::default();
@@ -137,6 +169,27 @@ mod tests {
             }
         }
         panic!("never assembled");
+    }
+
+    #[test]
+    fn cbor_lengths() {
+        for len in [0, 23, 24, 255, 256, 65_535, 65_536] {
+            let data = vec![7; len];
+            assert_eq!(cbor_bytes(&cbor(&data)), Some(&data[..]), "{len}");
+        }
+    }
+
+    #[test]
+    fn own_parts_read_back() {
+        let parts = parts(TOKEN);
+        assert!(parts.len() > 2);
+        assert!(parts.iter().all(|p| p.starts_with("UR:BYTES/")));
+        let mut assembler = Assembler::default();
+        let read = parts
+            .into_iter()
+            .map(|part| assembler.receive(part))
+            .find(|a| matches!(a, Assembled::Text(_)));
+        assert_eq!(read, Some(Assembled::Text(TOKEN.into())));
     }
 
     #[test]
