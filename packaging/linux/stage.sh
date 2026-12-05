@@ -19,7 +19,7 @@ root=$stage/root
 mkdir -p "$root/opt" "$root/usr/bin"
 cp -a "$portable" "$root/opt/praline"
 ln -s /opt/praline/bin/praline "$root/usr/bin/praline"
-install -d "$root/usr/share/applications"
+install -d "$root/usr/share/applications" "$root/usr/share/metainfo"
 sed 's|^Exec=praline |Exec=/opt/praline/bin/praline |' packaging/linux/praline.desktop \
     > "$root/usr/share/applications/dev.praline.wallet.desktop"
 sed "s|@VERSION@|$version|" packaging/linux/praline.metainfo.xml.in \
