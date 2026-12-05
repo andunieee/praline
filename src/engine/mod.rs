@@ -14,6 +14,7 @@ mod portal;
 mod price;
 mod proofs;
 pub mod store;
+mod suggestions;
 mod transactions;
 
 use std::{
@@ -35,6 +36,7 @@ pub use mints::{
 pub use portal::{Amount, ReceiveLink};
 pub use price::{Currency, sats_at};
 pub use proofs::{LockedProofView, ProofView};
+pub use suggestions::MintSuggestion;
 pub use transactions::{
     ClaimedToken, SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row,
 };

@@ -1,6 +1,12 @@
 use freya::{icons::lucide, prelude::*, router::RouterContext};
 
-use crate::{app::Route, engine::MintSummary, fmt, state::SelectedMint, ui::*};
+use crate::{
+    app::Route,
+    engine::{MintSuggestion, MintSummary},
+    fmt,
+    state::SelectedMint,
+    ui::*,
+};
 
 #[derive(PartialEq)]
 pub struct HomeScreen;
@@ -57,7 +63,12 @@ impl Component for HomeScreen {
                     .maybe(list.is_empty(), |el| {
                         el.child(empty_state("Add a mint to start using the wallet."))
                     })
-                    .maybe(adding(), |el| el.child(AddMint { adding }))
+                    .maybe(adding(), |el| {
+                        el.child(AddMint {
+                            adding,
+                            held: order.clone(),
+                        })
+                    })
                     .into_element()
             }
             _ => loading().into_element(),
@@ -245,6 +256,8 @@ impl Component for AddTile {
 #[derive(PartialEq)]
 struct AddMint {
     adding: State<bool>,
+    /// The URLs of the mints held already, which are not suggested.
+    held: Vec<String>,
 }
 
 impl Component for AddMint {
@@ -255,11 +268,18 @@ impl Component for AddMint {
         let adding = self.adding;
         let mut busy = use_state(|| false);
         let mut error = use_state(|| None::<String>);
-
-        let mut add = {
+        let suggestions = use_future({
             let engine = engine.clone();
             move || {
-                let address = url.read().trim().to_owned();
+                let engine = engine.clone();
+                async move { engine.mint_suggestions().await }
+            }
+        });
+
+        let add = {
+            let engine = engine.clone();
+            move |address: String| {
+                let address = address.trim().to_owned();
                 if address.is_empty() || busy() {
                     return;
                 }
@@ -293,7 +313,7 @@ impl Component for AddMint {
                         .placeholder("mint.example.com")
                         .on_submit({
                             let mut add = add.clone();
-                            move |_: String| add()
+                            move |_: String| add(url.read().clone())
                         }),
                 )
                 .maybe_child(error.read().clone().map(|e| notice(e, NEGATIVE)))
@@ -301,10 +321,80 @@ impl Component for AddMint {
                     wide_button(if busy() { "Connecting…" } else { "Add mint" })
                         .filled()
                         .enabled(!busy() && !url.read().trim().is_empty())
-                        .on_press(move |_| add()),
-                ),
+                        .on_press({
+                            let mut add = add.clone();
+                            move |_| add(url.read().clone())
+                        }),
+                )
+                .maybe_child(match &*suggestions.state().read() {
+                    FutureState::Fulfilled(Ok(suggested)) => {
+                        // Narrowed down to what is typed, if it is not one of them already.
+                        let typed = url.read().trim().to_lowercase();
+                        let shown: Vec<MintSuggestion> = suggested
+                            .iter()
+                            .filter(|mint| !self.held.contains(&mint.url))
+                            .filter(|mint| {
+                                let words =
+                                    format!("{} {}", mint.url, mint.name.as_deref().unwrap_or(""));
+                                words.to_lowercase().contains(&typed)
+                            })
+                            .cloned()
+                            .collect();
+                        (!shown.is_empty()).then(|| suggestion_list(shown, add.clone()))
+                    }
+                    FutureState::Fulfilled(Err(_)) => None,
+                    _ => Some(
+                        label()
+                            .font_size(13.)
+                            .color(palette().text_secondary)
+                            .text("Looking for mints to suggest…")
+                            .into(),
+                    ),
+                }),
         )
     }
+}
+
+/// The mints suggested to add, each added as it is pressed.
+fn suggestion_list(
+    mints: Vec<MintSuggestion>,
+    add: impl FnMut(String) + Clone + 'static,
+) -> Element {
+    let colors = palette();
+    rect()
+        .width(Size::fill())
+        .spacing(6.)
+        .child(
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .text("Suggested"),
+        )
+        .children(mints.into_iter().map(|mint| {
+            let title = mint.title();
+            let mut add = add.clone();
+            rect()
+                .key(mint.url.clone())
+                .horizontal()
+                .width(Size::fill())
+                .padding((10., 12.))
+                .spacing(10.)
+                .cross_align(Alignment::center())
+                .corner_radius(12.)
+                .background(colors.surface_tertiary)
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| add(mint.url.clone()))
+                .child(
+                    label()
+                        .width(Size::flex(1.))
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(title),
+                )
+                .child(icon(lucide::plus(), 18., colors.text_secondary))
+                .into_element()
+        }))
+        .into_element()
 }
 
 #[cfg(test)]

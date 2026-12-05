@@ -154,7 +154,7 @@ async fn fetch() -> Result<Prices, String> {
     }
 }
 
-async fn get_json(url: &str) -> Result<serde_json::Value, String> {
+pub(super) async fn get_json(url: &str) -> Result<serde_json::Value, String> {
     let response = bitreq::get(url)
         .with_timeout(TIMEOUT)
         .send_async()
