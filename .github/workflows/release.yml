@@ -69,7 +69,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libclang-dev libssl-dev libwayland-dev libxkbcommon-dev pkg-config rpm fakeroot \
-            libfontconfig1-dev libfreetype-dev libgl-dev libegl-dev libgles-dev
+            libfontconfig1-dev libfreetype-dev libgl-dev libegl-dev libgles-dev \
+            protobuf-compiler
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -108,6 +109,11 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+
+      # cdk-signatory's build script runs protoc.
+      - name: Install protoc
+        shell: pwsh
+        run: choco install protoc -y --no-progress
 
       # packaging/windows/praline.wxs is a WiX 3 installer.
       - name: Install WiX
@@ -156,6 +162,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # cdk-signatory's build script runs protoc.
+      - name: Install protoc
+        run: brew install protobuf
+
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -193,6 +203,12 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+
+      # cdk-signatory's build script runs protoc on the host.
+      - name: Install protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler
 
       - name: Android SDK and NDK
         run: |
