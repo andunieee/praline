@@ -144,7 +144,7 @@ fn details(
     if tx.fee_sat > 0 || !tx.kind.incoming() {
         rows.push(kv_row(
             match tx.status {
-                TxStatus::Pending => "Fee, at most",
+                TxStatus::Pending => "Max fee",
                 _ => "Fee",
             },
             fmt::sats(tx.fee_sat),
@@ -154,8 +154,8 @@ fn details(
         rows.push(kv_row(
             "Confirmations",
             match confirmations {
-                None => "Not seen yet".to_owned(),
-                Some(0) => "In the mempool".to_owned(),
+                None => "Unseen".to_owned(),
+                Some(0) => "In mempool".to_owned(),
                 Some(n) => n.to_string(),
             },
         ));
@@ -170,7 +170,7 @@ fn details(
         ));
     }
     if let Some(note) = &tx.note {
-        rows.push(kv_row("Note from the payer", note.clone()));
+        rows.push(kv_row("Note", note.clone()));
     }
     if let (Some(expires_at), TxStatus::Pending | TxStatus::LikelyFailed) =
         (detail.expires_at, tx.status)
@@ -305,7 +305,7 @@ fn details(
                 ]))
                 .maybe_child(uri.map(|uri| {
                     let id = session.id.0.clone();
-                    wide_button("Reopen the order")
+                    wide_button("Reopen order")
                         .outline()
                         .on_press(move |_| {
                             pending_flow.set(Some(FlowRequest {
@@ -364,9 +364,9 @@ impl Component for SentTokenCard {
             .maybe(self.sent.reclaimable, |el| {
                 el.child(
                     wide_button(if busy() {
-                        "Merging back…"
+                        "Reclaiming…"
                     } else {
-                        "Merge back into the wallet"
+                        "Reclaim token"
                     })
                     .outline()
                     .enabled(!busy())

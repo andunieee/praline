@@ -44,9 +44,6 @@ impl Component for SettingsScreen {
                             .width(Size::fill())
                             .padding((12., 0.))
                             .spacing(10.)
-                            .child(label().font_size(13.).color(palette().text_secondary).text(
-                                "Amounts to request can be typed in it, and payers can pay in it.",
-                            ))
                             .child(
                                 rect()
                                     .horizontal()
@@ -73,7 +70,7 @@ impl Component for SettingsScreen {
                             ),
                     ))
                     .child(section(
-                        "Cassis routes source",
+                        "Route relays",
                         rect()
                             .width(Size::fill())
                             .padding((12., 0.))
@@ -119,7 +116,7 @@ impl Component for SettingsScreen {
                                             relay_message.set(None);
                                         }
                                     })
-                                    .child("Use the defaults"),
+                                    .child("Reset to defaults"),
                             ),
                     ))
                     .child(section(

@@ -88,7 +88,7 @@ impl Component for OrderScreen {
                 .child(
                     rect()
                         .padding(16.)
-                        .child(notice("There is no order to open.", NEGATIVE)),
+                        .child(notice("No order selected.", NEGATIVE)),
                 )
                 .into_element();
         };
@@ -423,7 +423,7 @@ impl Component for PayCard {
             )
             .child(if options.is_empty() {
                 notice(
-                    "You have no mint to pay this from. Add a mint first.",
+                    "No mints available.",
                     NEGATIVE,
                 )
                 .into_element()
@@ -575,10 +575,7 @@ impl Component for ReceiveCard {
                     busy.set(false);
                     state.set(Some(Sheet::Message(outcome.map(|invoice| {
                         session.borrow_mut().send_invoice(invoice);
-                        format!(
-                            "Invoice sent. {} will arrive when the server pays it.",
-                            fmt::sats(request.amount_sat)
-                        )
+                        "Invoice sent.".to_owned()
                     }))));
                 });
             }
@@ -591,7 +588,7 @@ impl Component for ReceiveCard {
                 label()
                     .font_size(13.)
                     .color(colors.text_secondary)
-                    .text("The server offers you"),
+                    .text("Incoming offer"),
             )
             .child(
                 label()
@@ -609,7 +606,7 @@ impl Component for ReceiveCard {
             )
             .child(if mints.is_empty() {
                 notice(
-                    "You have no mint on Cassis to receive it at. Add one first.",
+                    "No Cassis mints available.",
                     NEGATIVE,
                 )
                 .into_element()
@@ -618,7 +615,7 @@ impl Component for ReceiveCard {
             })
             .child(action_rows(vec![
                 wide_button(if busy() {
-                    "Making the invoice…"
+                    "Accepting…"
                 } else {
                     "Accept"
                 })

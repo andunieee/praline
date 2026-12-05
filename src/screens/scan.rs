@@ -260,7 +260,7 @@ impl Component for ScanScreen {
             .width(Size::fill())
             .leading(icon(lucide::search(), 18., colors.text_secondary))
             .trailing(paste)
-            .placeholder("Paste a proof to receive, paste an address or search contacts")
+            .placeholder("Paste token, address, or search contacts")
             .on_submit(submit);
 
         // What the field finds: the contacts, and the text itself to open.
@@ -383,7 +383,7 @@ impl Component for ScanScreen {
                                         ACCENT.with_a(36),
                                     ),
                                     "Request payment",
-                                    Some("An invoice or a link to be paid with".into()),
+                                    None,
                                 )
                                 .corner_radius(16.)
                                 .background(colors.surface_secondary)

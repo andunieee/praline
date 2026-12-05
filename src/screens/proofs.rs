@@ -177,7 +177,7 @@ impl Component for LockedProofs {
                         field("Secret", p.secret.clone()),
                     ]))
                     .maybe(link, |el| {
-                        el.child(wide_button("Open the payment").outline().on_press({
+                        el.child(wide_button("View payment").outline().on_press({
                             let mut selected_tx = selected_tx;
                             move |_| {
                                 selected_tx.set(Some(hash.clone()));

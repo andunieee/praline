@@ -10,7 +10,7 @@ cat > "$top/praline.spec" <<SPEC
 Name: praline
 Version: $version
 Release: 1
-Summary: A Cashu wallet for desktop and Android
+Summary: Cashu wallet for desktop and Android
 License: MIT OR Apache-2.0
 URL: https://github.com/andunieee/praline
 Requires: libxkbcommon
@@ -18,9 +18,8 @@ Requires: (openssl-libs or libopenssl3)
 %define _build_id_links none
 %define __strip /bin/true
 %description
-Praline is a Cashu wallet drawn with Freya. It keeps mints, proofs and transactions, sends and
-receives cashu tokens, deposits and withdraws over Lightning or onchain, and pays Cassis orders
-through the Cassis Order Protocol.
+Praline is a Cashu wallet that honors the differences between mints and prioritizes
+cashless payments, direct use of Cashu proofs, and mint management.
 %install
 cp -a $root/. %{buildroot}/
 %files

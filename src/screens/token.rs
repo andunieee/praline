@@ -60,7 +60,7 @@ impl Component for SendTokenScreen {
                 })
                 .child(
                     wide_button(if busy() {
-                        "Making the token…"
+                        "Creating…"
                     } else {
                         "Create token"
                     })
@@ -164,7 +164,7 @@ impl Component for ReceiveTokenScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Redeem a token", true))
+            .child(page_header("Redeem token", true))
             .child(
                 rect()
                     .width(Size::fill())
@@ -285,8 +285,7 @@ impl Component for RedeemCard {
         card.maybe_child((!preview.known).then(|| {
             notice(
                 format!(
-                    "{} is not one of your mints. Its ecash may be worthless: redeeming adds the \
-                     mint to the wallet and trusts it to honor these proofs.",
+                    "{} is not in your mints. Redeeming will add it.",
                     preview.mint_url
                 ),
                 ACCENT,

@@ -2,7 +2,7 @@
 Type=Application
 Name=Praline
 GenericName=Cashu wallet
-Comment=A Cashu wallet for desktop and Android
+Comment=Cashu wallet for desktop and Android
 Exec=praline %u
 Icon=dev.praline.wallet
 Terminal=false

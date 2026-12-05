@@ -61,7 +61,7 @@ impl Component for HomeScreen {
                             .child(AddTile { adding }),
                     )
                     .maybe(list.is_empty(), |el| {
-                        el.child(empty_state("Add a mint to start using the wallet."))
+                        el.child(empty_state("No mints added yet."))
                     })
                     .maybe(adding(), |el| {
                         el.child(AddMint {
@@ -302,7 +302,7 @@ impl Component for AddMint {
         };
 
         section(
-            "Add a mint",
+            "Add mint",
             rect()
                 .width(Size::fill())
                 .padding((10., 0.))

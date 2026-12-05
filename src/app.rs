@@ -461,7 +461,7 @@ impl Component for ClaimToast {
                             .spacing(2.)
                             .child(
                                 label().font_weight(FontWeight::BOLD).text(format!(
-                                    "Token of {} claimed",
+                                    "{} token claimed",
                                     fmt::sats(token.amount_sat)
                                 )),
                             )
@@ -471,7 +471,7 @@ impl Component for ClaimToast {
                                     .color(colors.text_secondary)
                                     .max_lines(1)
                                     .text_overflow(TextOverflow::Ellipsis)
-                                    .text(format!("Its receiver took it at {}", token.mint_name)),
+                                    .text(token.mint_name),
                             ),
                     ),
             )

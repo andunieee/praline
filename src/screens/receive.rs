@@ -78,15 +78,14 @@ impl Component for ReceiveScreen {
         let hint = match (asked, &*price.state().read()) {
             (Some(Amount::Fiat(value, _)), FutureState::Fulfilled(Some(Ok(price)))) => {
                 Some(match sats_at(value, *price) {
-                    Some(sats) => format!("≈ {} now, converted when paid", fmt::sats(sats)),
-                    None => "Less than a sat".to_owned(),
+                    Some(sats) => format!("≈ {}", fmt::sats(sats)),
+                    None => "Less than 1 sat".to_owned(),
                 })
             }
             (Some(Amount::Fiat(..)), FutureState::Fulfilled(Some(Err(e)))) => {
                 Some(format!("Exchange rate unavailable: {e}"))
             }
-            (Some(Amount::Fiat(..)), _) => Some("Fetching the exchange rate…".to_owned()),
-            (None, _) if in_fiat() => Some(format!("The payer types the amount in {currency}")),
+            (Some(Amount::Fiat(..)), _) => Some("Fetching exchange rate…".to_owned()),
             _ => None,
         };
         let chosen: Vec<String> = list
@@ -175,7 +174,7 @@ impl Component for ReceiveScreen {
                     .child(
                         Input::new(memo)
                             .width(Size::fill())
-                            .placeholder("What it is for (optional)"),
+                            .placeholder("Description (optional)"),
                     )
                     .maybe(list.len() > 1, |el| {
                         let mints: Vec<(String, String)> =
@@ -184,7 +183,7 @@ impl Component for ReceiveScreen {
                     })
                     .child(
                         wide_button(if busy() {
-                            "Making the link…"
+                            "Creating…"
                         } else {
                             "Create link"
                         })
@@ -206,9 +205,6 @@ impl Component for ReceiveScreen {
                             },
                         ))
                         .child(QrCard { data: link.uri })
-                        .child(label().font_size(13.).color(palette().text_secondary).text(
-                            "Keep the app open until you are paid: the link is answered from here.",
-                        ))
                         .child(
                             wide_button("Cancel")
                                 .flat()

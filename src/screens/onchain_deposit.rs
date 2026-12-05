@@ -56,14 +56,10 @@ impl Component for OnchainDepositScreen {
                 .width(Size::fill())
                 .spacing(16.)
                 .child(
-                    wide_button(if busy() {
-                        "Asking the mint…"
-                    } else {
-                        "Get an address"
-                    })
-                    .filled()
-                    .enabled(!busy())
-                    .on_press(create),
+                    wide_button(if busy() { "Loading…" } else { "Get address" })
+                        .filled()
+                        .enabled(!busy())
+                        .on_press(create),
                 )
                 .into_element(),
             Stage::Failed(error) => rect()

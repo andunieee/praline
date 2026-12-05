@@ -18,9 +18,9 @@ Recommends: libwayland-client0, libwayland-egl1, libx11-xcb1, libxcursor1, libxi
 Section: net
 Priority: optional
 Homepage: https://github.com/andunieee/praline
-Description: A Cashu wallet for desktop and Android
- Praline keeps mints, proofs and transactions, sends and receives cashu tokens, deposits and
- withdraws over Lightning or onchain, and pays Cassis orders through the Cassis Order Protocol.
+Description: Cashu wallet for desktop and Android
+ Praline is a Cashu wallet that honors the differences between mints and prioritizes
+ cashless payments, direct use of Cashu proofs, and mint management.
 CONTROL
 cat > "$dir/DEBIAN/postinst" <<'SCRIPT'
 #!/bin/sh

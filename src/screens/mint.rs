@@ -66,7 +66,7 @@ impl Component for MintScreen {
                         .spacing(8.)
                         .child(heading("Transactions"))
                         .child(if txs.is_empty() {
-                            empty_state("Nothing here yet.").into_element()
+                            empty_state("No transactions yet.").into_element()
                         } else {
                             rect()
                                 .width(Size::fill())
@@ -222,9 +222,9 @@ impl Component for RemoveMint {
             .maybe_child(error.read().clone().map(|e| notice(e, NEGATIVE)))
             .child(
                 wide_button(if self.empty {
-                    "Remove this mint"
+                    "Remove mint"
                 } else {
-                    "Remove (withdraw the funds first)"
+                    "Remove mint (empty balance first)"
                 })
                 .flat()
                 .enabled(self.empty)

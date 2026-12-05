@@ -64,9 +64,7 @@ impl Component for ContactsScreen {
                     .spacing(20.)
                     .child(wrap(cards(saved, false)).child(AddTile { adding }))
                     .maybe(empty && !adding(), |el| {
-                        el.child(empty_state(
-                            "Add a contact by its cop:// address, or keep a suggestion.",
-                        ))
+                        el.child(empty_state("No contacts yet."))
                     })
                     .maybe(adding(), |el| el.child(AddContact { adding }))
                     .maybe(!suggestions.is_empty(), |el| {
@@ -75,13 +73,6 @@ impl Component for ContactsScreen {
                                 .width(Size::fill())
                                 .spacing(10.)
                                 .child(heading("Suggestions"))
-                                .child(
-                                    label()
-                                        .font_size(13.)
-                                        .color(palette().text_secondary)
-                                        .margin((0., 4.))
-                                        .text("The pages you opened last."),
-                                )
                                 .child(wrap(suggestions)),
                         )
                     })
@@ -277,7 +268,7 @@ impl Component for AddContact {
         };
 
         section(
-            "Add a contact",
+            "Add contact",
             rect()
                 .width(Size::fill())
                 .padding((10., 0.))
@@ -413,7 +404,7 @@ impl Component for EditContact {
                             .cursor(CursorIcon::Pointer)
                             .on_press(move |_| value.set(default.clone()))
                             .child(icon(lucide::rotate_ccw(), 13., ACCENT))
-                            .child(label().font_size(13.).color(ACCENT).text("Their own")),
+                            .child(label().font_size(13.).color(ACCENT).text("Reset")),
                     )
                 })
         };
@@ -488,7 +479,7 @@ impl Component for EditContact {
                         .width(Size::fill())
                         .main_align(Alignment::space_between())
                         .cross_align(Alignment::center())
-                        .child(label().text("Show their picture"))
+                        .child(label().text("Show icon"))
                         .child(Switch::new(show_icon)),
                 )
             })

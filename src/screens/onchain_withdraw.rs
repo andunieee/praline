@@ -112,14 +112,10 @@ impl Component for OnchainWithdrawScreen {
                     fiat: None,
                 })
                 .child(
-                    wide_button(if busy() {
-                        "Asking the mint…"
-                    } else {
-                        "Continue"
-                    })
-                    .filled()
-                    .enabled(!address.read().trim().is_empty() && amount() > 0 && !busy())
-                    .on_press(quote),
+                    wide_button(if busy() { "Quoting…" } else { "Continue" })
+                        .filled()
+                        .enabled(!address.read().trim().is_empty() && amount() > 0 && !busy())
+                        .on_press(quote),
                 )
                 .into_element(),
             Stage::Options(options) => {
@@ -171,15 +167,15 @@ impl Component for OnchainWithdrawScreen {
                             .padding((4., 14.))
                             .corner_radius(16.)
                             .background(colors.surface_secondary)
-                            .child(kv_row("Pays", fmt::sats(option.amount_sat)))
+                            .child(kv_row("Amount", fmt::sats(option.amount_sat)))
                             .child(divider())
                             .child(kv_row(
-                                "Network fee, at most",
+                                "Max fee",
                                 fmt::sats(option.fee_reserve_sat),
                             ))
                             .child(divider())
                             .child(kv_row(
-                                "Total, at most",
+                                "Max total",
                                 fmt::sats(option.amount_sat + option.fee_reserve_sat),
                             ))
                     }))

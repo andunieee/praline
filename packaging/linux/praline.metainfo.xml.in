@@ -2,12 +2,12 @@
 <component type="desktop-application">
   <id>dev.praline.wallet</id>
   <name>Praline</name>
-  <summary>A Cashu wallet for desktop and Android</summary>
+  <summary>Cashu wallet for desktop and Android</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <developer id="dev.praline"><name>andunie</name></developer>
   <description>
-    <p>Praline is a Cashu wallet drawn with Freya. It keeps the mints you add, their proofs and every transaction, sends and receives cashu tokens, deposits and withdraws over Lightning or onchain, and pays Cassis orders through the Cassis Order Protocol.</p>
+    <p>Praline is a Cashu wallet that honors the differences between mints and prioritizes cashless payments, direct use of Cashu proofs, and mint management.</p>
   </description>
   <launchable type="desktop-id">dev.praline.wallet.desktop</launchable>
   <url type="homepage">https://github.com/andunieee/praline</url>

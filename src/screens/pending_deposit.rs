@@ -64,31 +64,17 @@ fn details(deposit: &DepositView) -> Rect {
         true => ("Onchain deposit", "Address"),
         false => ("Lightning deposit", "Invoice"),
     };
-    let (status, headline) = match (deposit.status, deposit.onchain) {
-        (DepositStatus::Unpaid, false) => ("Waiting", "Waiting for the invoice to be paid.".into()),
-        (DepositStatus::Unpaid, true) => ("Waiting", "Waiting for bitcoin to be sent here.".into()),
-        (DepositStatus::OnChain { confirmations, .. }, _) => (
-            if confirmations == 0 {
-                "In the mempool"
-            } else {
-                "Confirming"
-            },
-            match (confirmations, deposit.confirmations_needed) {
-                (0, _) => "Seen in the mempool: waiting for it to confirm.".to_owned(),
-                (n, Some(needed)) if n < needed => {
-                    format!("{n} of {needed} confirmations: the mint makes the ecash at {needed}.")
-                }
-                (n, _) => format!(
-                    "{n} confirmation{}: waiting for the mint to see it.",
-                    if n == 1 { "" } else { "s" }
-                ),
-            },
-        ),
-        (DepositStatus::Expired, false) => ("Expired", "The invoice expired unpaid.".into()),
-        (DepositStatus::Expired, true) => (
-            "Expired",
-            "The address expired before any bitcoin was seen.".into(),
-        ),
+    let status = match (deposit.status, deposit.onchain) {
+        (DepositStatus::Unpaid, _) => "Waiting".to_owned(),
+        (DepositStatus::OnChain { confirmations, .. }, _) => match (
+            confirmations,
+            deposit.confirmations_needed,
+        ) {
+            (0, _) => "In mempool".to_owned(),
+            (n, Some(needed)) => format!("{n} / {needed} confirmations"),
+            (n, None) => format!("{n} confirmation{}", if n == 1 { "" } else { "s" }),
+        },
+        (DepositStatus::Expired, _) => "Expired".to_owned(),
     };
     let expired = deposit.status == DepositStatus::Expired;
     let amount = match deposit.status {
@@ -99,7 +85,7 @@ fn details(deposit: &DepositView) -> Rect {
     let mut rows = vec![
         kv_row("Status", status),
         kv_row("Mint", deposit.mint_name.clone()),
-        kv_row("Asked for", fmt::relative_and_when(deposit.created_at)),
+        kv_row("Created", fmt::relative_and_when(deposit.created_at)),
     ];
     if deposit.expiry != 0 {
         rows.push(kv_row(
@@ -150,13 +136,7 @@ fn details(deposit: &DepositView) -> Rect {
                             POSITIVE
                         })
                         .text(fmt::signed_sats(sats, TxKind::Deposit.incoming()))
-                }))
-                .child(
-                    label()
-                        .font_size(15.)
-                        .text_align(TextAlign::Center)
-                        .text(headline),
-                ),
+                })),
         )
         .maybe_child(deposit.error.clone().map(|e| notice(e, NEGATIVE)))
         .maybe_child((deposit.status == DepositStatus::Unpaid).then(|| QrCard {

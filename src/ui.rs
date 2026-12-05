@@ -610,13 +610,13 @@ impl Component for AmountKeypad {
                             .maybe_child(fiat.map(|fiat| {
                                 let mut on = fiat.on;
                                 link(match in_fiat {
-                                    Some(_) => "Type in sats".to_owned(),
-                                    None => format!("Type in {}", fiat.currency),
+                                    Some(_) => "sats".to_owned(),
+                                    None => fiat.currency.to_string(),
                                 })
                                 .on_press(move |_| on.toggle())
                             }))
                             .maybe_child((self.variable && !choosing).then(|| {
-                                link("Allow any amount".to_owned()).on_press(move |_| {
+                                link("Any amount".to_owned()).on_press(move |_| {
                                     amount.set(0);
                                     if let Some(mut fiat) = fiat {
                                         fiat.text.set(String::new());

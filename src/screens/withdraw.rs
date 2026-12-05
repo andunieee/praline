@@ -103,14 +103,10 @@ impl Component for WithdrawScreen {
                         .child("Paste"),
                 )
                 .child(
-                    wide_button(if busy() {
-                        "Asking the mint…"
-                    } else {
-                        "Continue"
-                    })
-                    .filled()
-                    .enabled(!invoice.read().trim().is_empty() && !busy())
-                    .on_press(quote),
+                    wide_button(if busy() { "Quoting…" } else { "Continue" })
+                        .filled()
+                        .enabled(!invoice.read().trim().is_empty() && !busy())
+                        .on_press(quote),
                 )
                 .into_element(),
             Stage::Quote(w) => {
@@ -124,15 +120,15 @@ impl Component for WithdrawScreen {
                             .padding((4., 14.))
                             .corner_radius(16.)
                             .background(colors.surface_secondary)
-                            .child(kv_row("Pays", fmt::sats(w.amount_sat)))
+                            .child(kv_row("Amount", fmt::sats(w.amount_sat)))
                             .child(divider())
                             .child(kv_row(
-                                "Lightning fee, at most",
+                                "Max fee",
                                 fmt::sats(w.fee_reserve_sat),
                             ))
                             .child(divider())
                             .child(kv_row(
-                                "Total, at most",
+                                "Max total",
                                 fmt::sats(w.amount_sat + w.fee_reserve_sat),
                             )),
                     )
