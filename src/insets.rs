@@ -6,7 +6,7 @@
 //! the root element. The soft keyboard is reported apart: it covers the dock,
 //! and the shell only pans the screen to keep the field being edited in view.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use freya::prelude::{Platform, use_hook};
 use freya_winit::integration::is_ime_role;
@@ -25,25 +25,43 @@ pub struct Insets {
 /// Room left between the field being edited and the soft keyboard.
 const KEYBOARD_GAP: f32 = 12.;
 
+/// The pan last applied, and the bottom of the field being edited as last seen, with the pan
+/// it was laid out with.
+#[derive(Default)]
+struct Panned {
+    pan: f32,
+    seen: Option<(f64, f32)>,
+}
+
 /// How far to push the screen up so the field being edited stays above the soft keyboard,
 /// which covers the dock. Like Android's `adjustPan`: only as much as needed.
 pub fn use_keyboard_pan(insets: Insets) -> f32 {
-    let panned = use_hook(|| Rc::new(Cell::new(0f32)));
+    let panned = use_hook(|| Rc::new(RefCell::new(Panned::default())));
+    let mut panned = panned.borrow_mut();
     let pan = if insets.keyboard > 0. {
         let window = Platform::get().current_window();
         let keyboard_top = window.root_size.read().height - insets.keyboard;
         let focused = window.focused_accessibility_node.read();
-        // The bounds are laid out with the pan already applied, so it is taken back out.
-        let pan = focused
+        let bottom = focused
             .bounds()
             .filter(|_| is_ime_role(focused.role()))
-            .map(|bounds| bounds.y1 as f32 + panned.get() + KEYBOARD_GAP - keyboard_top)
-            .unwrap_or(0.);
-        pan.clamp(0., insets.keyboard)
+            .map(|bounds| bounds.y1);
+        // The bounds are laid out with a pan already applied, so it is taken back out. Freya
+        // only takes them again when the node changes, not when the pan moves it, so they keep
+        // the pan of the layout they were taken from: the one applied when they first show up.
+        let pan = bottom.map(|bottom| {
+            let base = match panned.seen {
+                Some((seen, base)) if seen == bottom => base,
+                _ => panned.pan,
+            };
+            panned.seen = Some((bottom, base));
+            bottom as f32 + base + KEYBOARD_GAP - keyboard_top
+        });
+        pan.unwrap_or(0.).clamp(0., insets.keyboard)
     } else {
         0.
     };
-    panned.set(pan);
+    panned.pan = pan;
     pan
 }
 
