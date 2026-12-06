@@ -9,7 +9,7 @@ if (-not $version) {
     if ($LASTEXITCODE -ne 0 -or -not $version) { $version = "0.0.0" }
 }
 $version = $version -replace '^v', ''
-cargo build --release --locked --bin praline
+cargo build --release --locked --features real-money --bin praline
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
 

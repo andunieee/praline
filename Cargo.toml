@@ -6,8 +6,8 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-# The build for test money, see `engine::TEST_MONEY`.
-test-money = []
+# The build for real sats; without it the build is for test money, see `engine::TEST_MONEY`.
+real-money = []
 
 [dependencies]
 freya = { version = "0.6.0-alpha.3", features = [

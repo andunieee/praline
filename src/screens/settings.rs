@@ -1,7 +1,7 @@
 use freya::prelude::*;
 
 use crate::{
-    engine::{Currency, DEFAULT_RELAYS, normalize_relay},
+    engine::{Currency, DEFAULT_RELAYS, TEST_MONEY, normalize_relay},
     ui::*,
 };
 
@@ -141,6 +141,12 @@ impl Component for SettingsScreen {
                         "About this wallet",
                         rect()
                             .width(Size::fill())
+                            .maybe_child(TEST_MONEY.then(|| {
+                                rect()
+                                    .width(Size::fill())
+                                    .child(field("Money", "Test sats, worth nothing"))
+                                    .child(divider())
+                            }))
                             .child(field("Cassis node", engine.node_id()))
                             .child(divider())
                             .child(field("Data", engine.data_dir().display().to_string())),

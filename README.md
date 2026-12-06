@@ -80,10 +80,11 @@ curl -fL "$(curl -s https://api.github.com/repos/andunieee/praline/releases/late
 ### Desktop
 
 ```sh
-cargo run
+cargo run                        # Praline Test, for test money
+cargo run --features real-money  # Praline, for real sats
 ```
 
-Data is stored in `$PRALINE_HOME`, `$XDG_DATA_HOME/praline`, or `~/.local/share/praline`.
+Data is stored in `$PRALINE_HOME`, `$XDG_DATA_HOME/praline`, or `~/.local/share/praline` (`praline-test` for test money).
 
 Desktop packages are built on their target OS and output to `dist/`: `just deb`, `just rpm`, and `just appimage` on Linux, `just msi` on Windows, and `just dmg` on macOS.
 
@@ -95,6 +96,8 @@ Requires Android SDK (API 36), NDK r26, `cargo-ndk`, and the `aarch64-linux-andr
 just android   # debug build, installed on connected adb devices
 just apk       # release APK in android/app/build/outputs/apk/release
 ```
+
+Both build Praline Test, for test money; pass `-PrealMoney` for Praline, for real sats. The packages for the desktop are for real sats.
 
 Local builds sign with `~/android-release/signing.properties` or `android/keystore.properties` when present, falling back to the debug key. Pass `-PrustAbis=arm64-v8a` to build only for arm64 devices.
 

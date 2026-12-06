@@ -4,7 +4,9 @@ name: Release
 #   linux   : .deb, .rpm, .AppImage and a .tar.gz of the portable app (x86_64)
 #   windows : .msi installer and a portable .zip (x86_64)
 #   macos   : .dmg (Apple Silicon, unsigned)
-#   android : .apk (arm64; signed with the ANDROID_KEYSTORE_* secrets when set, with the debug key otherwise)
+#   android : .apk for real sats and a -test- .apk of Praline Test, for test money (arm64; signed with the
+#             ANDROID_KEYSTORE_* secrets when set, with the debug key otherwise)
+# Every package is for real sats but the -test- .apk, which does not go to Zapstore.
 # The Android build signs both build types with that key, so a local debug APK can update a release one.
 # After the GitHub release, the .apk goes to Zapstore; it is skipped, with a warning, until its secrets are
 # set (see "Publishing" in the README).
@@ -242,9 +244,12 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          (cd android && ./gradlew :app:assembleRelease -PrustAbis=arm64-v8a)
           mkdir -p dist
+          (cd android && ./gradlew :app:assembleRelease -PrustAbis=arm64-v8a -PrealMoney)
           cp android/app/build/outputs/apk/release/*.apk "dist/praline-android-v${VERSION}.apk"
+          rm android/app/build/outputs/apk/release/*.apk
+          (cd android && ./gradlew :app:assembleRelease -PrustAbis=arm64-v8a)
+          cp android/app/build/outputs/apk/release/*.apk "dist/praline-test-android-v${VERSION}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -272,7 +277,8 @@ jobs:
           - **linux**: `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any distro, needs FUSE: or run it with `--appimage-extract-and-run`) or `.tar.gz` (unpack and run `praline/bin/praline`).
           - **windows**: the `-setup-` `.msi` (per user, no admin rights), or extract the `.zip` and run `praline\praline.exe`. Unsigned: SmartScreen asks "Run anyway".
           - **macos**: Apple Silicon `.dmg`, unsigned: first launch right-click > Open, or `xattr -dr com.apple.quarantine /Applications/Praline.app`.
-          - **android**: the `.apk` (Android 7+, arm64), or from [Zapstore](https://zapstore.dev). Allow installing from unknown sources.
+          - **android**: the `praline-android-` `.apk` (Android 7+, arm64), or from [Zapstore](https://zapstore.dev). Allow installing from unknown sources.
+          - **android, test money**: the `praline-test-android-` `.apk` is Praline Test, for test sats that are worth nothing. It installs beside Praline, with its own data.
           NOTES
           gh release create "$TAG" --verify-tag --generate-notes --notes-file "$NOTES"
           gh release upload "$TAG" "$FLAT"/* --clobber

@@ -41,10 +41,10 @@ pub use transactions::{
     ClaimedToken, SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row,
 };
 
-/// Whether this is the build for test money (`--features test-money`): it takes the mints of
-/// testnets, signet, regtest and fake backends, and refuses those of real sats. The other build
-/// does the opposite.
-pub const TEST_MONEY: bool = cfg!(feature = "test-money");
+/// Whether this is the build for test money, the one without `--features real-money`: it takes
+/// the mints of testnets, signet, regtest and fake backends, and refuses those of real sats. The
+/// build for real money does the opposite.
+pub const TEST_MONEY: bool = !cfg!(feature = "real-money");
 
 /// A handle to the wallet. Cheap to clone.
 #[derive(Clone)]
@@ -296,7 +296,7 @@ mod tests {
     use super::{mints::DepositState, *};
 
     /// Against a public test mint, which pays its own invoices. Run with
-    /// `cargo test --lib --features test-money -- --ignored --nocapture engine_smoke`.
+    /// `cargo test --lib -- --ignored --nocapture engine_smoke`.
     #[test]
     #[ignore = "needs the network"]
     fn engine_smoke() {
@@ -347,7 +347,7 @@ mod tests {
     }
 
     /// A mint with a fake backend is test money, a mint of mainnet real sats: each build takes
-    /// only its own. Run with `cargo test --lib [--features test-money] -- --ignored money_of_mints`.
+    /// only its own. Run with `cargo test --lib [--features real-money] -- --ignored money_of_mints`.
     #[test]
     #[ignore = "needs the network"]
     fn money_of_mints() {

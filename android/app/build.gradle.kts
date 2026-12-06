@@ -7,8 +7,11 @@ plugins {
 /** The ABIs to build the Rust library for: `-PrustAbis=arm64-v8a` keeps the release APK to phones. */
 val rustAbis = (findProperty("rustAbis") as String? ?: "arm64-v8a,x86_64").split(',').map { it.trim() }
 
-/** `-PtestMoney` builds Praline Test, for test money: another app beside Praline, with its own data. */
-val testMoney = findProperty("testMoney") != null
+/**
+ * `-PrealMoney` builds Praline, for real sats. Without it the build is Praline Test, for test money: another app
+ * beside Praline, with its own data.
+ */
+val testMoney = findProperty("realMoney") == null
 
 android {
     namespace = "dev.praline.wallet"
@@ -122,7 +125,7 @@ tasks.register<Exec>("buildRustLibrary") {
     commandLine(listOf("cargo", "ndk", "-o", "android/app/build/rustJniLibs/", "--platform", "24") +
         rustAbis.flatMap { listOf("-t", it) } +
         listOf("build", "--lib", "--release") +
-        (if (testMoney) listOf("--features", "test-money") else emptyList()))
+        (if (testMoney) emptyList() else listOf("--features", "real-money")))
 }
 
 tasks.register<Sync>("copyRustLibrary") {

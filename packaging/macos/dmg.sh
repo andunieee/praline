@@ -7,7 +7,7 @@ version=$(bash packaging/version.sh)
 # macOS versions need a major of at least 1
 IFS=. read -r major minor patch <<<"$version"
 bundle_version="$(( major < 1 ? 1 : major )).$minor.$patch"
-cargo build --release --locked --bin praline
+cargo build --release --locked --features real-money --bin praline
 target=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')
 
 app=dist/Praline.app

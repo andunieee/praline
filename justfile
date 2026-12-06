@@ -1,13 +1,13 @@
-# Run the desktop app.
+# Run the desktop app for test money (Praline Test).
 desktop:
     cargo run
 
-# Run the desktop app for test money (Praline Test).
-desktop-test:
-    cargo run --features test-money
+# Run the desktop app for real sats (Praline).
+desktop-real:
+    cargo run --features real-money
 
 # Signed release APK in android/app/build/outputs/apk/release (uses ~/android-release/signing.properties when present).
-# `just apk -PtestMoney` builds Praline Test, for test money.
+# It is Praline Test, for test money; `just apk -PrealMoney` builds Praline, for real sats.
 apk *gradle_args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -19,7 +19,7 @@ apk *gradle_args:
     ./android/gradlew -p android assembleRelease {{gradle_args}}
 
 # Build the Android app and install it on every connected adb device.
-# `just android -PtestMoney` builds Praline Test, for test money.
+# It is Praline Test, for test money; `just android -PrealMoney` builds Praline, for real sats.
 android *gradle_args:
     #!/usr/bin/env bash
     set -euo pipefail
