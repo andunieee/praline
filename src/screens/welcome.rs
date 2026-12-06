@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use freya::prelude::*;
 
 use crate::{
+    back::{BackLayers, OnBack, is_back, leave},
     engine::{Engine, RestoreReport, write_recovery_phrase},
     fmt,
     ui::*,
@@ -27,12 +28,18 @@ fn frame(content: impl Into<Element>) -> Element {
     #[cfg(target_os = "android")]
     crate::android::use_text_input();
     let pan = crate::insets::use_keyboard_pan(insets);
+    let layers = use_consume::<BackLayers>();
     rect()
         .expanded()
         .theme_background()
         .theme_color()
         .padding((insets.top, insets.right, insets.bottom, insets.left))
         .offset_y(-pan)
+        .on_global_key_down(move |e: Event<KeyboardEventData>| {
+            if is_back(&e) && !layers.close_top() {
+                leave();
+            }
+        })
         .child(
             ScrollView::new()
                 .width(Size::fill())
@@ -126,6 +133,11 @@ impl Component for WelcomeScreen {
                         }),
                 )
                 .child(wide_button("Back").outline().on_press(move |_| {
+                    restoring.set(false);
+                    error.set(None);
+                }))
+                .child(OnBack::new(move || {
+                    let (mut restoring, mut error) = (restoring, error);
                     restoring.set(false);
                     error.set(None);
                 }))

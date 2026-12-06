@@ -9,6 +9,7 @@ use qrcode::{QrCode, render::svg};
 use crate::{
     animated,
     app::Route,
+    back::OnBack,
     engine::{Currency, Engine, TxKind, TxStatus, TxView, token_proofs},
     fmt,
     keypad::{self, Key, Unit},
@@ -853,6 +854,10 @@ pub fn overlay<T: 'static>(content: impl Into<Element>, mut state: State<Option<
         .padding(16.)
         .background(Color::BLACK.with_a(170))
         .on_press(move |_| state.set(None))
+        .child(OnBack::new(move || {
+            let mut state = state;
+            state.set(None)
+        }))
         .child(
             // Taps on the content stay on it.
             rect()

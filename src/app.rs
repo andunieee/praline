@@ -1,6 +1,7 @@
 use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
+    back::{BackLayers, is_back, leave},
     engine::{ClaimedToken, Engine, wallet_exists},
     fmt,
     screens::*,
@@ -193,6 +194,7 @@ pub fn app() -> impl IntoElement {
     use_provide_context(move || Refresh(refresh));
     let adding_contact = use_state(|| false);
     use_provide_context(move || AddingContact(adding_contact));
+    use_provide_context(BackLayers::default);
 
     // Opening the wallet takes the database and the node; it happens once, with the first frame,
     // or once it is made new or restored from its phrase.
@@ -301,6 +303,7 @@ impl Component for Shell {
         let mut width = use_state(|| 0f32);
         let wide = width() >= SIDEBAR_FROM;
         let pan = crate::insets::use_keyboard_pan(insets);
+        let layers = use_consume::<BackLayers>();
 
         let tabs = [
             NavTab::new(Route::Transactions, "Activity", lucide::list, wide),
@@ -363,12 +366,29 @@ impl Component for Shell {
             .theme_background()
             .theme_color()
             .padding((insets.top, insets.right, insets.bottom, insets.left))
-            .on_sized(move |e: Event<SizedEventData>| width.set_if_modified(e.area.width()));
+            .on_sized(move |e: Event<SizedEventData>| width.set_if_modified(e.area.width()))
+            .on_global_key_down(move |e: Event<KeyboardEventData>| {
+                if is_back(&e) && !layers.close_top() {
+                    back_a_screen();
+                }
+            });
         if wide {
             root.horizontal().child(nav).child(outlet)
         } else {
             root.child(outlet).child(nav)
         }
+    }
+}
+
+/// Back to the screen this one was opened from, else to the first tab, else out of the app.
+fn back_a_screen() {
+    let router = RouterContext::get();
+    if router.can_go_back() {
+        router.go_back();
+    } else if router.current::<Route>() != Route::Transactions {
+        let _ = router.replace(Route::Transactions);
+    } else {
+        leave();
     }
 }
 

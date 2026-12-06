@@ -2,6 +2,7 @@ use freya::{icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
+    back::OnBack,
     engine::{AddingStep, MintPreview, MintSuggestion, MintSummary, TEST_MONEY},
     fmt,
     screens::sheet_card,
@@ -66,7 +67,11 @@ impl Component for HomeScreen {
                         el.child(empty_state("No mints added yet."))
                     })
                     .maybe(adding(), |el| {
-                        el.child(AddMint {
+                        el.child(OnBack::new(move || {
+                            let mut adding = adding;
+                            adding.set(false)
+                        }))
+                        .child(AddMint {
                             adding,
                             sheet: adding_mint,
                             held: order.clone(),

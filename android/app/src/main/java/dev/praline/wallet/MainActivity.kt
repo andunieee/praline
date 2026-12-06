@@ -117,6 +117,13 @@ class MainActivity : NativeActivity() {
     /** Gives the keyboard an empty text, for an input that just got the focus. Called from Rust. */
     fun restartTextInput() = textInput.restart()
 
+    /**
+     * Puts the app in the background, for the back button on the first screen. Called from Rust:
+     * the back key reaches it as handled, so Android does nothing of its own. Finishing instead
+     * would end the process (see [onDestroy]) and open the wallet anew next time.
+     */
+    fun leave() = runOnUiThread { moveTaskToBack(true) }
+
     private external fun nativeSetInsets(
         left: Float,
         top: Float,

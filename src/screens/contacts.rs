@@ -4,6 +4,7 @@ use freya_cop::CopUri;
 use super::home::{AddTile, CARD};
 use crate::{
     app::Route,
+    back::OnBack,
     engine::store::Contact,
     screens::sheet_card,
     state::{AddingContact, FlowRequest, PendingFlow},
@@ -66,7 +67,13 @@ impl Component for ContactsScreen {
                     .maybe(empty && !adding(), |el| {
                         el.child(empty_state("No contacts yet."))
                     })
-                    .maybe(adding(), |el| el.child(AddContact { adding }))
+                    .maybe(adding(), |el| {
+                        el.child(OnBack::new(move || {
+                            let mut adding = adding;
+                            adding.set(false)
+                        }))
+                        .child(AddContact { adding })
+                    })
                     .maybe(!suggestions.is_empty(), |el| {
                         el.child(
                             rect()
