@@ -376,6 +376,7 @@ fn suggestion_list(
             rect()
                 .key(mint.url.clone())
                 .horizontal()
+                .content(Content::flex())
                 .width(Size::fill())
                 .padding((10., 12.))
                 .spacing(10.)
