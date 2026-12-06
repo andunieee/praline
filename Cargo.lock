@@ -6524,6 +6524,7 @@ dependencies = [
  "lowercase-hex",
  "orangedb",
  "qrcode",
+ "ritualistic",
  "rqrr",
  "rustls",
  "serde",

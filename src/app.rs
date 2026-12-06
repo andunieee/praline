@@ -1,7 +1,7 @@
 use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
-    engine::{ClaimedToken, Engine},
+    engine::{ClaimedToken, Engine, wallet_exists},
     fmt,
     screens::*,
     state::{AddingContact, PendingFlow, PendingInvoice, Refresh, SelectedMint, SelectedTx},
@@ -194,23 +194,20 @@ pub fn app() -> impl IntoElement {
     let adding_contact = use_state(|| false);
     use_provide_context(move || AddingContact(adding_contact));
 
-    // Opening the wallet takes the database and the node; it happens once, with the first frame.
-    let engine = use_hook(|| Engine::start(&data_dir()));
-    match engine {
-        Ok(engine) => {
-            let changes = engine.changes();
-            use_provide_context(move || engine.clone());
-            // What the wallet did on its own, like taking a deposit no screen waited on, shows.
-            use_hook(move || {
-                spawn(async move {
-                    while changes.recv().await.is_ok() {
-                        bump(refresh);
-                    }
-                })
-            });
-            Router::<Route>::new(RouterConfig::default).into_element()
-        }
-        Err(error) => rect()
+    // Opening the wallet takes the database and the node; it happens once, with the first frame,
+    // or once it is made new or restored from its phrase.
+    let dir = use_hook(data_dir);
+    let engine = use_state({
+        let dir = dir.clone();
+        move || wallet_exists(&dir).then(|| Engine::start(&dir))
+    });
+    let opening = use_state(|| match &*engine.peek() {
+        None => Opening::Welcome,
+        Some(Ok(engine)) if engine.restore_pending() => Opening::Restoring,
+        Some(_) => Opening::Open,
+    });
+    match (engine.read().clone(), opening()) {
+        (Some(Err(error)), _) => rect()
             .expanded()
             .theme_background()
             .padding(24.)
@@ -220,6 +217,39 @@ pub fn app() -> impl IntoElement {
                 NEGATIVE,
             ))
             .into_element(),
+        (None, _) | (_, Opening::Welcome) => WelcomeScreen {
+            dir,
+            engine,
+            opening,
+        }
+        .into_element(),
+        (Some(Ok(engine)), Opening::ShowPhrase) => PhraseScreen { engine, opening }.into_element(),
+        (Some(Ok(engine)), Opening::Restoring) => RestoreScreen { engine, opening }.into_element(),
+        (Some(Ok(engine)), Opening::Open) => Wallet { engine }.into_element(),
+    }
+}
+
+/// The wallet, open.
+#[derive(PartialEq)]
+struct Wallet {
+    engine: Engine,
+}
+
+impl Component for Wallet {
+    fn render(&self) -> impl IntoElement {
+        let engine = self.engine.clone();
+        let refresh = use_consume::<Refresh>().0;
+        let changes = engine.changes();
+        use_provide_context(move || engine.clone());
+        // What the wallet did on its own, like taking a deposit no screen waited on, shows.
+        use_hook(move || {
+            spawn(async move {
+                while changes.recv().await.is_ok() {
+                    bump(refresh);
+                }
+            })
+        });
+        Router::<Route>::new(RouterConfig::default)
     }
 }
 

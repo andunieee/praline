@@ -4,6 +4,7 @@
 //! The UI calls [`Engine`] methods from its own executor; the work runs on the engine's tokio
 //! runtime (cdk, iroh and reqwest need one) through [`Engine::run`].
 
+mod backup;
 mod cassis;
 mod chain;
 mod contacts;
@@ -29,6 +30,7 @@ use cassis_wallet::{Home, Node, NodeConfig};
 use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
+pub use backup::{RestoreReport, wallet_exists, write_recovery_phrase};
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RouteChoice, normalize_relay};
 pub use hops::MintHop;
 pub use mints::{
@@ -76,6 +78,8 @@ struct Inner {
     /// When each sent token not claimed yet was last asked about, by transaction, see
     /// [`Engine::check_sent_tokens`].
     token_checks: Mutex<HashMap<String, u64>>,
+    /// Keeps the backups of the mints in order, see [`backup`].
+    backups: backup::Backups,
     /// Told of each sent token found claimed, see [`Engine::claimed_tokens`].
     claimed: (
         async_channel::Sender<ClaimedToken>,
@@ -158,6 +162,7 @@ impl Engine {
             // One is enough: what changed is read again whole.
             changes: async_channel::bounded(1),
             token_checks: Mutex::default(),
+            backups: backup::Backups::default(),
             claimed: async_channel::bounded(16),
         }));
         engine
@@ -167,6 +172,7 @@ impl Engine {
         engine.run_blocking(engine.clone().reopen_networks());
         engine.0.runtime.spawn(engine.clone().open_portal());
         engine.spawn_upkeep();
+        engine.back_up_mints_if_due();
         Ok(engine)
     }
 

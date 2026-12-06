@@ -186,50 +186,69 @@ impl Engine {
         let url = normalize_mint_url(url)?;
         let engine = self.clone();
         self.run(async move {
-            let wallet = engine.wallet(&url)?;
-            let info = wallet
-                .load_mint_info()
-                .await
-                .map_err(|e| format!("this mint does not answer: {e}"))?;
-            check_money(&wallet, &info).await?;
-            cdk::cdk_database::WalletDatabase::add_mint(
-                &engine.0.store,
-                MintUrl::from_str(&url).map_err(|e| e.to_string())?,
-                Some(info),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            engine.open_cassis(&url);
+            engine.put_mint(&url).await?;
+            // The phrase may have been used at this mint before it was restored.
+            if engine.restored()
+                && let Err(error) = engine.recover_proofs(&url).await
+            {
+                tracing::warn!("{url}: {error}");
+            }
+            engine.back_up_mints();
             engine.mint_summary(&url).await
         })
         .await
+    }
+
+    /// Add a mint to the wallet, checking that it answers, and put it on Cassis. Returns its
+    /// address as it is kept.
+    pub(crate) async fn put_mint(&self, url: &str) -> Result<String, String> {
+        let url = normalize_mint_url(url)?;
+        let wallet = self.wallet(&url)?;
+        let info = wallet
+            .load_mint_info()
+            .await
+            .map_err(|e| format!("this mint does not answer: {e}"))?;
+        check_money(&wallet, &info).await?;
+        cdk::cdk_database::WalletDatabase::add_mint(
+            &self.0.store,
+            MintUrl::from_str(&url).map_err(|e| e.to_string())?,
+            Some(info),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        self.open_cassis(&url);
+        Ok(url)
     }
 
     /// The mints, in the order the user put them in; the others after, by address.
     pub async fn mints(&self) -> Result<Vec<MintSummary>, String> {
         let engine = self.clone();
         self.run(async move {
-            let mut urls: Vec<String> =
-                cdk::cdk_database::WalletDatabase::get_mints(&engine.0.store)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .into_keys()
-                    .map(|url| url.to_string())
-                    .collect();
-            let order = engine.mint_order();
-            urls.sort_by_key(|url| {
-                (
-                    order.iter().position(|o| o == url).unwrap_or(usize::MAX),
-                    url.clone(),
-                )
-            });
-            let mut mints = Vec::with_capacity(urls.len());
-            for url in urls {
+            let mut mints = Vec::new();
+            for url in engine.mint_urls().await? {
                 mints.push(engine.mint_summary(&url).await?);
             }
             Ok(mints)
         })
         .await
+    }
+
+    /// The addresses of the mints, in the order of [`Engine::mints`].
+    pub(crate) async fn mint_urls(&self) -> Result<Vec<String>, String> {
+        let mut urls: Vec<String> = cdk::cdk_database::WalletDatabase::get_mints(&self.0.store)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_keys()
+            .map(|url| url.to_string())
+            .collect();
+        let order = self.mint_order();
+        urls.sort_by_key(|url| {
+            (
+                order.iter().position(|o| o == url).unwrap_or(usize::MAX),
+                url.clone(),
+            )
+        });
+        Ok(urls)
     }
 
     pub(crate) async fn mint_summary(&self, url: &str) -> Result<MintSummary, String> {
@@ -299,6 +318,12 @@ impl Engine {
 
     /// Keep the order the mints are listed in.
     pub fn set_mint_order(&self, urls: &[String]) -> Result<(), String> {
+        self.store_mint_order(urls)?;
+        self.back_up_mints();
+        Ok(())
+    }
+
+    pub(crate) fn store_mint_order(&self, urls: &[String]) -> Result<(), String> {
         let data = serde_json::to_vec(urls).map_err(|e| e.to_string())?;
         self.0
             .db
@@ -329,6 +354,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(url);
+        self.back_up_mints();
         Ok(())
     }
 

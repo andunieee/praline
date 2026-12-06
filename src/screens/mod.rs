@@ -13,6 +13,7 @@ mod settings;
 mod token;
 mod transaction;
 mod transactions;
+mod welcome;
 mod withdraw;
 
 pub use contacts::*;
@@ -30,4 +31,5 @@ pub use settings::*;
 pub use token::*;
 pub use transaction::*;
 pub use transactions::*;
+pub use welcome::*;
 pub use withdraw::*;

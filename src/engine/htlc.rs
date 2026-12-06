@@ -98,8 +98,10 @@ pub(crate) struct CdkWallet {
 }
 
 impl CdkWallet {
-    /// What funds and receives on `network` for `wallet`'s mint. The keys come from `seed`, so
-    /// the recovery phrase also recovers HTLCs that were never claimed.
+    /// What funds and receives on `network` for `wallet`'s mint. The keys come from `seed`, but
+    /// the proofs of an HTLC do not: their secrets are random, so a restore from the recovery
+    /// phrase does not find them, and an HTLC never claimed is refunded only from the proofs the
+    /// Cassis node keeps.
     pub(crate) fn new(network: NetworkId, wallet: Arc<Wallet>, seed: &[u8; 64]) -> Self {
         Self {
             network,
