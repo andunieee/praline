@@ -265,7 +265,7 @@ impl Engine {
             let mut mints = Vec::with_capacity(urls.len());
             let mut added = Vec::with_capacity(urls.len());
             for url in &urls {
-                let (title, result) = match engine.put_mint(url).await {
+                let (title, result) = match engine.put_mint(url, |_| {}).await {
                     Ok(url) => {
                         let result = engine.recover_proofs(&url).await;
                         let title = engine.mint_summary(&url).await.map(|m| m.title());

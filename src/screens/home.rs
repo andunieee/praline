@@ -2,8 +2,9 @@ use freya::{icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
-    engine::{MintSuggestion, MintSummary},
+    engine::{AddingStep, MintPreview, MintSuggestion, MintSummary, TEST_MONEY},
     fmt,
+    screens::sheet_card,
     state::SelectedMint,
     ui::*,
 };
@@ -16,6 +17,7 @@ impl Component for HomeScreen {
         let engine = use_engine();
         let refresh = use_refresh();
         let adding = use_state(|| false);
+        let adding_mint = use_state(|| None::<AddingMint>);
 
         // The last mints loaded, kept while they load again so the cards stay mounted.
         let mut last_held = use_state(|| None);
@@ -66,6 +68,7 @@ impl Component for HomeScreen {
                     .maybe(adding(), |el| {
                         el.child(AddMint {
                             adding,
+                            sheet: adding_mint,
                             held: order.clone(),
                         })
                     })
@@ -84,6 +87,12 @@ impl Component for HomeScreen {
                     .spacing(20.)
                     .child(top_bar())
                     .child(body),
+            )
+            .maybe_child(
+                adding_mint
+                    .read()
+                    .as_ref()
+                    .map(|mint| overlay(adding_card(mint, adding_mint), adding_mint)),
             )
     }
 }
@@ -256,6 +265,8 @@ impl Component for AddTile {
 #[derive(PartialEq)]
 struct AddMint {
     adding: State<bool>,
+    /// The mint being added, shown over the screen as it goes.
+    sheet: State<Option<AddingMint>>,
     /// The URLs of the mints held already, which are not suggested.
     held: Vec<String>,
 }
@@ -265,9 +276,8 @@ impl Component for AddMint {
         let engine = use_engine();
         let refresh = use_refresh();
         let url = use_state(String::new);
-        let adding = self.adding;
+        let (adding, mut sheet) = (self.adding, self.sheet);
         let mut busy = use_state(|| false);
-        let mut error = use_state(|| None::<String>);
         let suggestions = use_future({
             let engine = engine.clone();
             move || {
@@ -284,19 +294,28 @@ impl Component for AddMint {
                     return;
                 }
                 busy.set(true);
-                error.set(None);
+                sheet.set(Some(AddingMint::new(&address)));
+                let (progress, steps) = async_channel::unbounded();
+                spawn(async move {
+                    while let Ok(step) = steps.recv().await {
+                        if let Some(mint) = sheet.write().as_mut() {
+                            mint.take(step);
+                        }
+                    }
+                });
                 let engine = engine.clone();
                 let (mut url, mut adding) = (url, adding);
                 spawn(async move {
-                    match engine.add_mint(&address).await {
-                        Ok(_) => {
-                            url.set(String::new());
-                            adding.set(false);
-                            bump(refresh);
-                        }
-                        Err(e) => error.set(Some(e)),
+                    let result = engine.add_mint_telling(&address, progress).await;
+                    if let Some(mint) = sheet.write().as_mut() {
+                        mint.outcome = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
                     }
                     busy.set(false);
+                    if result.is_ok() {
+                        url.set(String::new());
+                        adding.set(false);
+                        bump(refresh);
+                    }
                 });
             }
         };
@@ -316,9 +335,8 @@ impl Component for AddMint {
                             move |_: String| add(url.read().clone())
                         }),
                 )
-                .maybe_child(error.read().clone().map(|e| notice(e, NEGATIVE)))
                 .child(
-                    wide_button(if busy() { "Connecting…" } else { "Add mint" })
+                    wide_button(if busy() { "Adding…" } else { "Add mint" })
                         .filled()
                         .enabled(!busy() && !url.read().trim().is_empty())
                         .on_press({
@@ -353,6 +371,164 @@ impl Component for AddMint {
                 }),
         )
     }
+}
+
+/// A mint being added, as far as it has come.
+#[derive(Clone, PartialEq)]
+struct AddingMint {
+    /// Where it is reached, which names it until it says more of itself.
+    host: String,
+    preview: Option<MintPreview>,
+    /// The step it is at after it answered.
+    step: Option<AddingStep>,
+    /// How it ended: added, or why not.
+    outcome: Option<Result<(), String>>,
+}
+
+impl AddingMint {
+    fn new(address: &str) -> Self {
+        let host = address
+            .split_once("://")
+            .map_or(address, |(_, rest)| rest)
+            .trim_end_matches('/');
+        Self {
+            host: host.to_owned(),
+            preview: None,
+            step: None,
+            outcome: None,
+        }
+    }
+
+    fn take(&mut self, step: AddingStep) {
+        match step {
+            AddingStep::Info(preview) => self.preview = Some(preview),
+            step => self.step = Some(step),
+        }
+    }
+
+    /// What is being done now.
+    fn status(&self) -> String {
+        match (&self.step, &self.preview) {
+            (Some(AddingStep::Recovering), _) => "Looking for what this wallet held there…".into(),
+            (Some(AddingStep::CheckingMoney), _) if TEST_MONEY => {
+                "Checking that its sats are test money…".into()
+            }
+            (Some(AddingStep::CheckingMoney), _) => "Checking that its sats are real…".into(),
+            (_, Some(_)) => "Checking that it deals in sats…".into(),
+            (_, None) => format!("Connecting to {}…", self.host),
+        }
+    }
+}
+
+/// The mint being added: what it says of itself as it comes, and how far adding it has come.
+fn adding_card(mint: &AddingMint, mut sheet: State<Option<AddingMint>>) -> Rect {
+    let colors = palette();
+    let preview = mint.preview.as_ref();
+    let host = preview.map_or(mint.host.as_str(), |p| p.host.as_str());
+    let name = preview.and_then(|p| p.name.as_deref());
+    let methods = |lightning: bool, onchain: bool| {
+        match (lightning, onchain) {
+            (true, true) => "Lightning, on-chain",
+            (true, false) => "Lightning",
+            (false, true) => "On-chain",
+            (false, false) => "None",
+        }
+    };
+    let header = rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .spacing(12.)
+        .cross_align(Alignment::center())
+        .child(avatar(
+            preview.and_then(|p| p.icon_url.as_deref()),
+            name.unwrap_or(host),
+            48.,
+        ))
+        .child(
+            rect()
+                .width(Size::flex(1.))
+                .spacing(2.)
+                .child(
+                    label()
+                        .font_size(18.)
+                        .font_weight(FontWeight::BOLD)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(name.unwrap_or(host).to_owned()),
+                )
+                .maybe_child(name.map(|_| {
+                    label()
+                        .font_size(13.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(host.to_owned())
+                })),
+        );
+    let end = match &mint.outcome {
+        None => rect()
+            .horizontal()
+            .width(Size::fill())
+            .content(Content::flex())
+            .spacing(10.)
+            .cross_align(Alignment::center())
+            .child(CircularLoader::new().size(20.))
+            .child(
+                label()
+                    .width(Size::flex(1.))
+                    .color(colors.text_secondary)
+                    .text(mint.status()),
+            ),
+        Some(Ok(())) => rect()
+            .width(Size::fill())
+            .spacing(12.)
+            .child(notice("Added.", POSITIVE))
+            .child(
+                wide_button("Done")
+                    .filled()
+                    .on_press(move |_| sheet.set(None)),
+            ),
+        Some(Err(error)) => rect()
+            .width(Size::fill())
+            .spacing(12.)
+            .child(notice(error.clone(), NEGATIVE))
+            .child(
+                wide_button("Close")
+                    .outline()
+                    .on_press(move |_| sheet.set(None)),
+            ),
+    };
+    sheet_card()
+        .child(header)
+        .map(preview, |el, preview| {
+            el.maybe_child(preview.description.clone().map(|text| {
+                label()
+                    .width(Size::fill())
+                    .color(colors.text_secondary)
+                    .text(text)
+            }))
+            .maybe_child(preview.motd.clone().map(|motd| notice(motd, ACCENT)))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .child(kv_row(
+                        "Deposits",
+                        methods(preview.lightning_deposit, preview.onchain_deposit),
+                    ))
+                    .child(kv_row(
+                        "Withdrawals",
+                        methods(preview.lightning_withdraw, preview.onchain_withdraw),
+                    ))
+                    .maybe_child(
+                        preview
+                            .version
+                            .clone()
+                            .map(|version| kv_row("Software", version)),
+                    ),
+            )
+        })
+        .child(end)
 }
 
 /// The mints suggested to add, each added as it is pressed.

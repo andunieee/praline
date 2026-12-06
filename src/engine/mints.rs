@@ -57,6 +57,65 @@ impl MintSummary {
     }
 }
 
+/// What a mint says of itself (NUT-06), shown while it is being added.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MintPreview {
+    pub host: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub icon_url: Option<String>,
+    /// The software it runs, as `name/version`.
+    pub version: Option<String>,
+    /// Its message of the day.
+    pub motd: Option<String>,
+    pub lightning_deposit: bool,
+    pub lightning_withdraw: bool,
+    pub onchain_deposit: bool,
+    pub onchain_withdraw: bool,
+}
+
+impl MintPreview {
+    fn new(url: &str, info: &MintInfo) -> Self {
+        let given = |text: &Option<String>| text.clone().filter(|text| !text.trim().is_empty());
+        let onchain = PaymentMethod::Known(KnownMethod::Onchain);
+        Self {
+            host: host_of(url),
+            name: given(&info.name),
+            description: given(&info.description),
+            icon_url: given(&info.icon_url),
+            version: info.version.as_ref().map(|version| version.to_string()),
+            motd: given(&info.motd),
+            lightning_deposit: supports(info, &PaymentMethod::BOLT11, true),
+            lightning_withdraw: supports(info, &PaymentMethod::BOLT11, false),
+            onchain_deposit: supports(info, &onchain, true),
+            onchain_withdraw: supports(info, &onchain, false),
+        }
+    }
+}
+
+/// How far the adding of a mint has come, told as it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddingStep {
+    /// It answered with what it says of itself.
+    Info(MintPreview),
+    /// It deals in sats: whether they are real or test money is being told, which can take a
+    /// few seconds.
+    CheckingMoney,
+    /// It is kept: what the recovery phrase held there before it was restored is looked for.
+    Recovering,
+}
+
+/// Whether a mint says in its info (NUT-06) that it supports `method` in sats, under NUT-04 to
+/// make ecash (`deposit`) or under NUT-05 to pay out of it.
+fn supports(info: &MintInfo, method: &PaymentMethod, deposit: bool) -> bool {
+    let unit = CurrencyUnit::Sat;
+    if deposit {
+        !info.nuts.nut04.disabled && info.nuts.nut04.get_settings(&unit, method).is_some()
+    } else {
+        !info.nuts.nut05.disabled && info.nuts.nut05.get_settings(&unit, method).is_some()
+    }
+}
+
 /// How a mint is called in lists: its host, then the name it gives itself.
 pub(crate) fn mint_title(host: &str, name: Option<&str>) -> String {
     match name {
@@ -86,7 +145,11 @@ const FAKE_SETTLE_SECS: u64 = 6;
 
 /// Whether the wallet can hold the ecash of a mint: it must deal in sats, and in the money of
 /// this build, see [`TEST_MONEY`].
-async fn check_money(wallet: &Wallet, info: &MintInfo) -> Result<(), String> {
+async fn check_money(
+    wallet: &Wallet,
+    info: &MintInfo,
+    progress: &impl Fn(AddingStep),
+) -> Result<(), String> {
     let client = wallet.mint_connector();
     let keysets = client
         .get_mint_keysets()
@@ -99,6 +162,7 @@ async fn check_money(wallet: &Wallet, info: &MintInfo) -> Result<(), String> {
     {
         return Err("this mint does not deal in sats".into());
     }
+    progress(AddingStep::CheckingMoney);
     match (real_sats(wallet, info).await?, TEST_MONEY) {
         (true, true) => Err("this mint deals in real sats, not test money".into()),
         (false, false) => Err("this mint deals in test money, not real sats".into()),
@@ -183,15 +247,29 @@ impl Engine {
 
     /// Add a mint, checking that it answers. Returns it as it is listed.
     pub async fn add_mint(&self, url: &str) -> Result<MintSummary, String> {
+        self.add_mint_telling(url, async_channel::unbounded().0)
+            .await
+    }
+
+    /// [`Engine::add_mint`], sending to `progress` how far it has come.
+    pub async fn add_mint_telling(
+        &self,
+        url: &str,
+        progress: async_channel::Sender<AddingStep>,
+    ) -> Result<MintSummary, String> {
         let url = normalize_mint_url(url)?;
         let engine = self.clone();
         self.run(async move {
-            engine.put_mint(&url).await?;
+            let progress = |step| {
+                let _ = progress.try_send(step);
+            };
+            engine.put_mint(&url, progress).await?;
             // The phrase may have been used at this mint before it was restored.
-            if engine.restored()
-                && let Err(error) = engine.recover_proofs(&url).await
-            {
-                tracing::warn!("{url}: {error}");
+            if engine.restored() {
+                progress(AddingStep::Recovering);
+                if let Err(error) = engine.recover_proofs(&url).await {
+                    tracing::warn!("{url}: {error}");
+                }
             }
             engine.back_up_mints();
             engine.mint_summary(&url).await
@@ -200,15 +278,20 @@ impl Engine {
     }
 
     /// Add a mint to the wallet, checking that it answers, and put it on Cassis. Returns its
-    /// address as it is kept.
-    pub(crate) async fn put_mint(&self, url: &str) -> Result<String, String> {
+    /// address as it is kept. How far it has come goes to `progress`.
+    pub(crate) async fn put_mint(
+        &self,
+        url: &str,
+        progress: impl Fn(AddingStep),
+    ) -> Result<String, String> {
         let url = normalize_mint_url(url)?;
         let wallet = self.wallet(&url)?;
         let info = wallet
             .load_mint_info()
             .await
             .map_err(|e| format!("this mint does not answer: {e}"))?;
-        check_money(&wallet, &info).await?;
+        progress(AddingStep::Info(MintPreview::new(&url, &info)));
+        check_money(&wallet, &info, &progress).await?;
         cdk::cdk_database::WalletDatabase::add_mint(
             &self.0.store,
             MintUrl::from_str(&url).map_err(|e| e.to_string())?,
@@ -258,18 +341,9 @@ impl Engine {
         )
         .await
         .map_err(|e| e.to_string())?;
-        // What the mint says it supports in its info (NUT-06), under NUT-04 and NUT-05.
         let supports = |method: &PaymentMethod, deposit: bool| {
-            info.as_ref().is_some_and(|info| {
-                let unit = CurrencyUnit::Sat;
-                if deposit {
-                    !info.nuts.nut04.disabled
-                        && info.nuts.nut04.get_settings(&unit, method).is_some()
-                } else {
-                    !info.nuts.nut05.disabled
-                        && info.nuts.nut05.get_settings(&unit, method).is_some()
-                }
-            })
+            info.as_ref()
+                .is_some_and(|info| supports(info, method, deposit))
         };
         let onchain = PaymentMethod::Known(KnownMethod::Onchain);
         let (onchain_deposit, onchain_withdraw) =

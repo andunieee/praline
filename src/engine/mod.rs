@@ -35,8 +35,8 @@ pub use backup::{RestoreReport, wallet_exists, write_recovery_phrase};
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RouteChoice, normalize_relay};
 pub use hops::MintHop;
 pub use mints::{
-    DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, TokenPreview,
-    Withdrawal, token_proofs,
+    AddingStep, DepositLookup, DepositStatus, DepositView, MintPreview, MintSummary, OnchainOption,
+    TokenPreview, Withdrawal, token_proofs,
 };
 pub use portal::{Amount, ReceiveLink};
 pub use price::{Currency, sats_at};
