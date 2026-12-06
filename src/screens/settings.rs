@@ -126,10 +126,14 @@ impl Component for SettingsScreen {
                             .padding((12., 0.))
                             .spacing(10.)
                             .child(if show_phrase() {
-                                SelectableText::new().span(phrase).into_element()
+                                SelectableText::new().span(phrase.clone()).into_element()
                             } else {
-                                label().text(phrase).into_element()
+                                label().text(phrase.clone()).into_element()
                             })
+                            .maybe_child(show_phrase().then(|| CopyWideButton {
+                                label: "Copy",
+                                text: phrase,
+                            }))
                             .child(
                                 button()
                                     .outline()

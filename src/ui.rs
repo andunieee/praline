@@ -305,6 +305,26 @@ impl Component for CopyButton {
     }
 }
 
+/// A wide outlined button that copies `text` and then says so.
+#[derive(PartialEq)]
+pub struct CopyWideButton {
+    pub label: &'static str,
+    pub text: String,
+}
+
+impl Component for CopyWideButton {
+    fn render(&self) -> impl IntoElement {
+        let mut copied = use_state(|| false);
+        let text = self.text.clone();
+        wide_button(if copied() { "Copied" } else { self.label })
+            .outline()
+            .on_press(move |_| {
+                Clipboard::set_text_deferred(text.clone());
+                copied.set(true);
+            })
+    }
+}
+
 pub fn empty_state(text: &'static str) -> Rect {
     rect()
         .width(Size::fill())

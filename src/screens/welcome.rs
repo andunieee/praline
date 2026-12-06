@@ -161,28 +161,26 @@ impl Component for PhraseScreen {
         let colors = palette();
         let mut opening = self.opening;
         let phrase = self.engine.recovery_phrase();
+        // One selectable text, so the phrase can be copied whole: the numbers are inline elements,
+        // which copy as spaces, leaving only the words.
         let words = rect()
-            .horizontal()
             .width(Size::fill())
-            .content(Content::wrap_spacing(8.))
-            .spacing(8.)
-            .children(phrase.split_whitespace().enumerate().map(|(i, word)| {
-                rect()
-                    .horizontal()
-                    .width(Size::px(140.))
-                    .padding((10., 12.))
-                    .spacing(8.)
-                    .corner_radius(12.)
-                    .background(colors.surface_secondary)
-                    .child(
+            .padding((12., 14.))
+            .corner_radius(12.)
+            .background(colors.surface_secondary)
+            .child(phrase.split_whitespace().enumerate().fold(
+                SelectableText::new().width(Size::fill()).line_height(1.8),
+                |text, (i, word)| {
+                    text.child(
                         label()
-                            .width(Size::px(22.))
+                            .width(Size::px(26.))
                             .color(colors.text_secondary)
                             .text(format!("{}", i + 1)),
                     )
-                    .child(label().font_weight(FontWeight::BOLD).text(word.to_owned()))
-                    .into_element()
-            }));
+                    .span(Span::new(word.to_owned()).font_weight(FontWeight::BOLD))
+                    .span("    ")
+                },
+            ));
         frame(
             rect()
                 .width(Size::fill())
@@ -192,6 +190,10 @@ impl Component for PhraseScreen {
                     "These 12 words bring the wallet back if this device is lost. Write them down and keep them where only you can find them.",
                 ))
                 .child(words)
+                .child(CopyWideButton {
+                    label: "Copy",
+                    text: phrase.clone(),
+                })
                 .child(hint("You can see them again in Settings."))
                 .child(
                     wide_button("Continue")
