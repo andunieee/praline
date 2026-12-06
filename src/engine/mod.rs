@@ -15,6 +15,7 @@ mod mints;
 mod portal;
 mod price;
 mod proofs;
+mod request;
 pub mod store;
 mod suggestions;
 mod transactions;
@@ -40,6 +41,7 @@ pub use mints::{
 pub use portal::{Amount, ReceiveLink};
 pub use price::{Currency, sats_at};
 pub use proofs::{LockedProofView, ProofView};
+pub use request::{AcceptedMint, CashuRequest, RequestOptions, payment_request};
 pub use suggestions::MintSuggestion;
 pub use transactions::{
     ClaimedToken, SentToken, TxDetail, TxKind, TxStatus, TxView, deposit_quote, deposit_row,

@@ -6,6 +6,11 @@ mod engine;
 mod fmt;
 mod insets;
 mod keypad;
+mod links;
+#[cfg(any(target_os = "android", test))]
+mod ndef;
+#[cfg(target_os = "android")]
+mod nfc;
 #[cfg(any(target_os = "android", test))]
 mod qr;
 mod scan;

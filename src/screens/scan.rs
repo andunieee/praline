@@ -3,9 +3,13 @@ use freya_cop::CopUri;
 
 use crate::{
     app::Route,
-    engine::store::Contact,
+    engine::{payment_request, store::Contact},
+    links::{BitcoinLink, bitcoin_link, is_payment_request},
     scan::{VIEWFINDER, Viewfinder},
-    screens::{PayCard, PendingToken, RedeemCard, Sheet, message_card, sheet_card},
+    screens::{
+        PayCard, PendingRequest, PendingToken, RedeemCard, RequestCard, Sheet, message_card,
+        sheet_card,
+    },
     state::{AddingContact, FlowRequest, PendingFlow, PendingInvoice, SelectedMint},
     ui::*,
 };
@@ -18,15 +22,40 @@ enum Scanned {
     Lightning(String),
     /// A Cassis invoice, which is JSON.
     Cassis(String),
-    /// Anything else: an order (`cop://…` or a web address).
+    /// A Cashu payment request, maybe in a `bitcoin:` URI.
+    Request(String),
+    /// A `bitcoin:` URI with nothing to pay it with but an address or a Lightning invoice.
+    Bitcoin,
+    /// Anything else: an order (`cop://…`, a web address, or in a `bitcoin:` URI).
     Order(String),
+}
+
+/// Where a text to open came from.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Typed,
+    Camera,
+    /// The tag of a terminal: what pays it goes back to it.
+    Tap,
 }
 
 fn classify(raw: &str) -> Scanned {
     let text = raw.trim();
     let lower = text.to_ascii_lowercase();
     let bare = lower.strip_prefix("lightning:").unwrap_or(&lower);
-    if lower.starts_with("cashu") {
+    let request = text
+        .get(..6)
+        .filter(|s| s.eq_ignore_ascii_case("cashu:"))
+        .map_or(text, |_| &text[6..]);
+    if let Some(link) = bitcoin_link(text) {
+        match link {
+            BitcoinLink::Order(uri) => Scanned::Order(uri),
+            BitcoinLink::Request(request) => Scanned::Request(request),
+            BitcoinLink::Other => Scanned::Bitcoin,
+        }
+    } else if is_payment_request(request) {
+        Scanned::Request(request.to_owned())
+    } else if lower.starts_with("cashu") {
         Scanned::Token(text.to_owned())
     } else if text.starts_with('{') {
         Scanned::Cassis(text.to_owned())
@@ -61,12 +90,14 @@ impl Component for ScanScreen {
         let mut message = use_state(|| None::<Result<String, String>>);
         let mut sheet = use_state(|| None::<Sheet>);
         let mut redeem = use_state(|| None::<PendingToken>);
+        let mut request = use_state(|| None::<PendingRequest>);
         let refresh = use_refresh();
         let mut adding_contact = use_consume::<AddingContact>().0;
 
         let open = {
             let engine = engine.clone();
-            move |raw: String, from_scan: bool| {
+            move |raw: String, source: Source| {
+                let from_scan = source == Source::Camera;
                 if raw.trim().is_empty() || busy() {
                     rescan(from_scan);
                     return;
@@ -119,6 +150,25 @@ impl Component for ScanScreen {
                             }
                             busy.set(false);
                         });
+                    }
+                    Scanned::Request(text) => match payment_request(&text) {
+                        Ok(parsed) => {
+                            input.set(String::new());
+                            request.set(Some(PendingRequest {
+                                request: parsed,
+                                tapped: source == Source::Tap,
+                            }));
+                        }
+                        Err(e) => {
+                            message.set(Some(Err(e)));
+                            rescan(from_scan);
+                        }
+                    },
+                    Scanned::Bitcoin => {
+                        message.set(Some(Err(
+                            "This bitcoin: link has no Cashu or Cassis payment.".into(),
+                        )));
+                        rescan(from_scan);
                     }
                     Scanned::Cassis(text) => {
                         let invoice = match serde_json::from_str(&text) {
@@ -175,18 +225,34 @@ impl Component for ScanScreen {
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let mut open = open.clone();
+            let mut open_scanned = open.clone();
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    open(contents, true);
+                    open_scanned(contents, Source::Camera);
                 }
             });
             // A scanned invoice or token opens a sheet: scan again once it is closed.
             use_side_effect(move || {
-                if sheet.read().is_none() && redeem.read().is_none() {
+                if sheet.read().is_none() && redeem.read().is_none() && request.read().is_none() {
                     crate::scanner::resume();
+                }
+            });
+            // A terminal's tag, tapped. While a sheet is open, a tap is for it (the terminal
+            // tapped again to take its token), not something new to open.
+            let mut tapped = crate::nfc::use_nfc();
+            let mut open = open.clone();
+            use_side_effect(move || {
+                let read = tapped.read().clone();
+                if let Some(text) = read {
+                    tapped.set(None);
+                    let idle = sheet.peek().is_none()
+                        && redeem.peek().is_none()
+                        && request.peek().is_none();
+                    if idle {
+                        open(text, Source::Tap);
+                    }
                 }
             });
         }
@@ -238,7 +304,7 @@ impl Component for ScanScreen {
             move |text: String| match &found[..] {
                 // A name that finds one contact opens it, anything else is opened as it is.
                 [only] if !looks_like_address(text.trim()) => open_contact(only),
-                _ => open(text, false),
+                _ => open(text, Source::Typed),
             }
         };
 
@@ -278,7 +344,7 @@ impl Component for ScanScreen {
                         if busy() { "Opening…" } else { "Open" },
                         Some(query.clone()),
                     )
-                    .on_press(move |_| open(text.clone(), false)),
+                    .on_press(move |_| open(text.clone(), Source::Typed)),
                 );
             }
             card(rows)
@@ -408,6 +474,15 @@ impl Component for ScanScreen {
                 }
                 // Only a page offers money.
                 Sheet::Receive { .. } => rect(),
+            }))
+            .maybe_child(request.read().clone().map(|pending| {
+                overlay(
+                    sheet_card().child(RequestCard {
+                        pending,
+                        state: request,
+                    }),
+                    request,
+                )
             }))
             .maybe_child(redeem.read().clone().map(|pending| {
                 overlay(

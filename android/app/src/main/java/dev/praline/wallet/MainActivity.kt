@@ -5,6 +5,9 @@ import android.app.NativeActivity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.IsoDep
 import android.os.Build
 import android.os.Bundle
 import android.util.Size
@@ -27,6 +30,15 @@ import java.util.concurrent.Executors
 private const val APP_BACKGROUND = 0xFF0D0D10.toInt()
 private const val CAMERA_REQUEST = 1
 
+/** SELECT of the NDEF Tag Application of an NFC Forum Type 4 tag, by its AID. */
+private val SELECT_NDEF_APP = byteArrayOf(
+    0x00, 0xA4.toByte(), 0x04, 0x00, 0x07, 0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01, 0x00,
+)
+private val CC_FILE = byteArrayOf(0xE1.toByte(), 0x03)
+private val NDEF_FILE = byteArrayOf(0xE1.toByte(), 0x04)
+/** The most a write sends at once: what a Numo terminal advertises, kept to for any tag. */
+private const val WRITE_CHUNK = 52
+
 /** The activity's lifecycle, for CameraX: a NativeActivity has none of its own. */
 private class CameraLifecycle : LifecycleOwner {
     private val registry = LifecycleRegistry(this)
@@ -44,6 +56,11 @@ class MainActivity : NativeActivity() {
     /** Whether the app wants the camera on: it can be asked to stop before it has started. */
     private var cameraWanted = false
     private lateinit var textInput: TextInputView
+    /** Whether the app wants NFC reader mode on, kept across pauses. */
+    private var nfcWanted = false
+    /** The NDEF file to write to the next tag tapped, instead of reading it. */
+    @Volatile
+    private var nfcWrite: ByteArray? = null
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,10 +128,12 @@ class MainActivity : NativeActivity() {
     override fun onResume() {
         super.onResume()
         cameraLifecycle.moveTo(Lifecycle.State.RESUMED)
+        if (nfcWanted) enableReader()
     }
 
     override fun onPause() {
         cameraLifecycle.moveTo(Lifecycle.State.CREATED)
+        NfcAdapter.getDefaultAdapter(this)?.disableReaderMode(this)
         super.onPause()
     }
 
@@ -219,4 +238,125 @@ class MainActivity : NativeActivity() {
     )
 
     private external fun nativeOnCameraError(message: String)
+
+    /** Starts reading the tags tapped. Called from Rust. */
+    fun startNfc() = runOnUiThread {
+        nfcWanted = true
+        enableReader()
+    }
+
+    /** Stops reading tags. Called from Rust. */
+    fun stopNfc() = runOnUiThread {
+        nfcWanted = false
+        nfcWrite = null
+        NfcAdapter.getDefaultAdapter(this)?.disableReaderMode(this)
+    }
+
+    /** Writes `file`, a whole NDEF file, to the next tag tapped. Called from Rust. */
+    fun writeNfc(file: ByteArray) {
+        nfcWrite = file
+    }
+
+    /** Reads the next tag tapped instead of writing it. Called from Rust. */
+    fun cancelNfcWrite() {
+        nfcWrite = null
+    }
+
+    private fun enableReader() {
+        val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+        try {
+            adapter.enableReaderMode(this, ::onTag, flags, null)
+        } catch (e: IllegalStateException) {
+            // Not in the foreground: onResume turns it on.
+        }
+    }
+
+    /** A tag was tapped: its NDEF file is read, or written when a write is waiting. On a binder thread. */
+    private fun onTag(tag: Tag) {
+        val iso = IsoDep.get(tag) ?: return
+        val write = nfcWrite
+        try {
+            iso.connect()
+            iso.timeout = 5000
+            transceive(iso, SELECT_NDEF_APP)
+            if (write != null) {
+                writeNdef(iso, write)
+                // Written once: a later tap reads again.
+                if (nfcWrite === write) nfcWrite = null
+                nativeOnNfcWritten("")
+            } else {
+                nativeOnNfcRead(readNdef(iso))
+            }
+        } catch (e: Exception) {
+            if (write != null) {
+                nativeOnNfcWritten("The terminal could not be written to. Hold the phone to it again.")
+            }
+        } finally {
+            try {
+                iso.close()
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    /** The NDEF message of a Type 4 tag, read in pieces no larger than its CC file allows. */
+    private fun readNdef(iso: IsoDep): ByteArray {
+        select(iso, CC_FILE)
+        val cc = readBinary(iso, 0, 15)
+        val maxRead = (((cc[3].toInt() and 0xFF) shl 8) or (cc[4].toInt() and 0xFF)).coerceIn(1, 0xFF)
+        select(iso, NDEF_FILE)
+        val nlen = readBinary(iso, 0, 2)
+        val length = ((nlen[0].toInt() and 0xFF) shl 8) or (nlen[1].toInt() and 0xFF)
+        val message = java.io.ByteArrayOutputStream(length)
+        var offset = 2
+        while (offset < length + 2) {
+            val part = readBinary(iso, offset, minOf(maxRead, length + 2 - offset))
+            if (part.isEmpty()) break
+            message.write(part)
+            offset += part.size
+        }
+        return message.toByteArray()
+    }
+
+    /** Writes `file` to the NDEF file: its length cleared first and set last, so the tag never holds half a message. */
+    private fun writeNdef(iso: IsoDep, file: ByteArray) {
+        select(iso, NDEF_FILE)
+        updateBinary(iso, 0, byteArrayOf(0, 0))
+        var offset = 2
+        while (offset < file.size) {
+            val end = minOf(offset + WRITE_CHUNK, file.size)
+            updateBinary(iso, offset, file.copyOfRange(offset, end))
+            offset = end
+        }
+        updateBinary(iso, 0, file.copyOfRange(0, 2))
+    }
+
+    private fun select(iso: IsoDep, file: ByteArray) =
+        transceive(iso, byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02) + file)
+
+    private fun readBinary(iso: IsoDep, offset: Int, length: Int): ByteArray =
+        transceive(iso, byteArrayOf(0x00, 0xB0.toByte(), (offset shr 8).toByte(), offset.toByte(), length.toByte()))
+
+    private fun updateBinary(iso: IsoDep, offset: Int, data: ByteArray) {
+        transceive(
+            iso,
+            byteArrayOf(0x00, 0xD6.toByte(), (offset shr 8).toByte(), offset.toByte(), data.size.toByte()) + data,
+        )
+    }
+
+    /** Sends `apdu` and returns the response's data, or throws unless it ends in 90 00. */
+    private fun transceive(iso: IsoDep, apdu: ByteArray): ByteArray {
+        val response = iso.transceive(apdu)
+        val n = response.size
+        if (n < 2 || response[n - 2] != 0x90.toByte() || response[n - 1] != 0x00.toByte()) {
+            throw java.io.IOException("the tag refused the command")
+        }
+        return response.copyOfRange(0, n - 2)
+    }
+
+    private external fun nativeOnNfcRead(message: ByteArray)
+
+    private external fun nativeOnNfcWritten(error: String)
 }
