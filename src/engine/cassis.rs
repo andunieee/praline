@@ -76,7 +76,7 @@ pub struct RouteChoice {
 }
 
 /// How a network is called in a route: the host of its mint.
-fn network_label(network: &NetworkId) -> String {
+pub(crate) fn network_label(network: &NetworkId) -> String {
     network
         .host_url()
         .map(|url| host_of(&url))

@@ -2,7 +2,7 @@ use freya::{prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
-    engine::MintSummary,
+    engine::{MintHop, MintSummary},
     fmt,
     screens::{HeldProofs, LockedProofs},
     state::SelectedMint,
@@ -60,6 +60,7 @@ impl Component for MintScreen {
                 .child(HeldProofs {
                     proofs: proofs.held.clone(),
                 })
+                .child(MintRoutes { url: url.clone() })
                 .child(
                     rect()
                         .width(Size::fill())
@@ -192,6 +193,159 @@ impl Component for Header {
                     ),
             )
     }
+}
+
+/// The routers that connect the mint to others, both ways, as they announce on the relays.
+#[derive(PartialEq)]
+struct MintRoutes {
+    url: String,
+}
+
+impl Component for MintRoutes {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let hops = use_future({
+            let url = self.url.clone();
+            move || {
+                let (engine, url) = (engine.clone(), url.clone());
+                async move { engine.mint_hops(&url).await }
+            }
+        });
+        let colors = palette();
+        let note = |text: String| {
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .margin((0., 4.))
+                .text(text)
+        };
+        let body: Element = match &*hops.state().read() {
+            // Only mints at the root of their host are on Cassis.
+            FutureState::Fulfilled(Ok(None)) => return rect().into_element(),
+            FutureState::Fulfilled(Ok(Some(hops))) => {
+                let (routers, others) = hops.counts();
+                rect()
+                    .width(Size::fill())
+                    .spacing(8.)
+                    .child(note(if routers == 0 {
+                        "No router connects this mint yet.".to_owned()
+                    } else {
+                        format!(
+                            "{routers} router{} to {others} other mint{}.",
+                            if routers == 1 { "" } else { "s" },
+                            if others == 1 { "" } else { "s" },
+                        )
+                    }))
+                    .maybe_child((routers > 0).then(|| {
+                        rect()
+                            .width(Size::fill())
+                            .spacing(8.)
+                            .child(hop_group("Pays out to", &hops.outgoing))
+                            .child(hop_group("Is paid from", &hops.incoming))
+                    }))
+                    .into_element()
+            }
+            FutureState::Fulfilled(Err(error)) => {
+                note(format!("Could not read the routes: {error}")).into_element()
+            }
+            _ => note("Looking for routers…".to_owned()).into_element(),
+        };
+        rect()
+            .width(Size::fill())
+            .spacing(8.)
+            .child(heading("Routes"))
+            .child(body)
+            .into_element()
+    }
+}
+
+/// The hops one way, under what they do for the mint.
+fn hop_group(title: &'static str, hops: &[MintHop]) -> Rect {
+    let colors = palette();
+    rect()
+        .width(Size::fill())
+        .spacing(6.)
+        .child(
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .margin((0., 4.))
+                .text(title),
+        )
+        .child(if hops.is_empty() {
+            card(vec![
+                rect().padding((10., 0.)).child(
+                    label()
+                        .font_size(13.)
+                        .color(colors.text_secondary)
+                        .text("No router."),
+                ),
+            ])
+        } else {
+            card(hops.iter().map(hop_row).collect())
+        })
+}
+
+/// A hop: the other mint and the fee, then the router and what else it asks.
+fn hop_row(hop: &MintHop) -> Rect {
+    let colors = palette();
+    let mut details = vec![fmt::about(hop.wait_secs)];
+    if hop.min_msat > 1000 {
+        details.push(format!("min {}", fmt::msat(hop.min_msat)));
+    }
+    rect()
+        .width(Size::fill())
+        .padding((10., 0.))
+        .spacing(4.)
+        .child(
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .spacing(8.)
+                .child(
+                    label()
+                        .width(Size::flex(1.))
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(hop.other.clone()),
+                )
+                .child(
+                    label()
+                        .color(colors.text_secondary)
+                        .text(fmt::hop_fee(hop.fee_base_msat, hop.fee_ppm)),
+                ),
+        )
+        .child(
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .spacing(6.)
+                .cross_align(Alignment::center())
+                .child(
+                    rect()
+                        .width(Size::px(8.))
+                        .height(Size::px(8.))
+                        .corner_radius(99.)
+                        .background(Color::from_hsv(hop.router_hue as f32, 0.55, 0.85)),
+                )
+                .child(
+                    label()
+                        .width(Size::flex(1.))
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(hop.router.clone()),
+                )
+                .child(
+                    label()
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .text(details.join(" · ")),
+                ),
+        )
 }
 
 /// A row of actions, each taking an equal share of the width.

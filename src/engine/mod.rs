@@ -7,6 +7,7 @@
 mod cassis;
 mod chain;
 mod contacts;
+mod hops;
 mod htlc;
 mod invoice;
 mod mints;
@@ -29,6 +30,7 @@ use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RouteChoice, normalize_relay};
+pub use hops::MintHop;
 pub use mints::{
     DepositLookup, DepositStatus, DepositView, MintSummary, OnchainOption, TokenPreview,
     Withdrawal, token_proofs,

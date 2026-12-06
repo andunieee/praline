@@ -127,6 +127,44 @@ fn relative_to(unix: u64, now: u64) -> String {
     }
 }
 
+/// An amount of msat in sats, with as many decimals as it needs: `1 sat`, `0.5 sat`.
+pub fn msat(n: u64) -> String {
+    let fraction = format!("{:03}", n % 1000);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        sats(n / 1000)
+    } else {
+        format!("{}.{fraction} sat", group_thousands(n / 1000))
+    }
+}
+
+/// What a router charges for a hop: `1 sat + 0.1%`, or `no fee`.
+pub fn hop_fee(base_msat: u64, ppm: u64) -> String {
+    let percent = (ppm > 0).then(|| {
+        let fraction = format!("{:04}", ppm % 10_000);
+        let fraction = fraction.trim_end_matches('0');
+        if fraction.is_empty() {
+            format!("{}%", ppm / 10_000)
+        } else {
+            format!("{}.{fraction}%", ppm / 10_000)
+        }
+    });
+    match ((base_msat > 0).then(|| msat(base_msat)), percent) {
+        (Some(base), Some(percent)) => format!("{base} + {percent}"),
+        (Some(fee), None) | (None, Some(fee)) => fee,
+        (None, None) => "no fee".to_owned(),
+    }
+}
+
+/// About how long something takes: `~40 s`, `~10 min`, `~2 h`.
+pub fn about(secs: u64) -> String {
+    match secs {
+        s if s < MINUTE => format!("~{s} s"),
+        s if s < HOUR => format!("~{} min", s.div_ceil(MINUTE)),
+        s => format!("~{} h", s.div_ceil(HOUR)),
+    }
+}
+
 /// `5f1c9d0a…2e1f0a9b`.
 pub fn short(text: &str) -> String {
     if text.chars().count() <= 20 {
@@ -175,6 +213,21 @@ mod tests {
         assert_eq!(group_thousands(12), "12");
         assert_eq!(when(0), "1970-01-01 00:00");
         assert_eq!(when(1_793_875_200), "2026-11-05 10:40");
+    }
+
+    #[test]
+    fn hop_fees() {
+        assert_eq!(msat(1000), "1 sat");
+        assert_eq!(msat(500), "0.5 sat");
+        assert_eq!(msat(1_234_050), "1,234.05 sat");
+        assert_eq!(hop_fee(0, 0), "no fee");
+        assert_eq!(hop_fee(1000, 0), "1 sat");
+        assert_eq!(hop_fee(0, 1000), "0.1%");
+        assert_eq!(hop_fee(0, 20_000), "2%");
+        assert_eq!(hop_fee(1500, 1), "1.5 sat + 0.0001%");
+        assert_eq!(about(40), "~40 s");
+        assert_eq!(about(61), "~2 min");
+        assert_eq!(about(2 * HOUR), "~2 h");
     }
 
     #[test]
