@@ -1,5 +1,6 @@
 mod contacts;
 mod deposit;
+mod gateway;
 mod home;
 mod mint;
 mod onchain_deposit;
@@ -19,6 +20,7 @@ mod withdraw;
 
 pub use contacts::*;
 pub use deposit::*;
+pub use gateway::*;
 pub use home::*;
 pub use mint::*;
 pub use onchain_deposit::*;

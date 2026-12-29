@@ -11,7 +11,7 @@ use cassis_core::{
     routing::{self, RouteAnnouncement, RouteSearch},
     sats_for_msat, unix_now as now,
 };
-use cassis_wallet::node::PayRoute;
+use cassis_node::node::PayRoute;
 use serde_json::Value;
 
 use super::{
@@ -171,8 +171,8 @@ fn route_hop(hop: &RouteAnnouncement) -> RouteHop {
         node: hop.node_pubkey.to_string(),
         from: hop.from.0.clone(),
         to: hop.to.0.clone(),
-        fee_base_msat: hop.fee_base_msat,
-        fee_ppm: hop.fee_ppm,
+        fee_base_msat: hop.conditional_incoming_fee_msat,
+        fee_ppm: hop.conditional_relative_fee_ppm,
     }
 }
 
@@ -355,8 +355,15 @@ impl Engine {
                     routes
                         .into_iter()
                         .map(|route| {
-                            let fee_sat =
-                                sats_for_msat(route.cost_msat().saturating_sub(amount_msat));
+                            // Routers keep part of their fee outside what is locked.
+                            let upfront: u64 = route
+                                .hops
+                                .iter()
+                                .map(|hop| hop.upfront_always_outgoing_fee_msat)
+                                .sum();
+                            let fee_sat = sats_for_msat(
+                                route.cost_msat().saturating_sub(amount_msat) + upfront,
+                            );
                             let mut path = vec![network_label(&from)];
                             path.extend(route.hops.iter().map(|hop| network_label(&hop.to)));
                             RouteChoice {
@@ -421,8 +428,13 @@ impl Engine {
             let node = &engine.0.node;
             let outcome = match route {
                 Some(choice) => {
-                    node.pay_with_route(&offer.invoice, &network, &choice.route)
-                        .await
+                    node.pay_with_route(
+                        &offer.invoice,
+                        &network,
+                        &engine.relays(),
+                        &choice.route,
+                    )
+                    .await
                 }
                 None => {
                     node.pay(&offer.invoice, &network, &engine.relays(), &HashSet::new())
@@ -588,7 +600,7 @@ impl Engine {
                     .node
                     .db()
                     .transactions()
-                    .get(cassis_wallet::db::TransactionHash(hash))
+                    .get(cassis_node::db::TransactionHash(hash))
                     .ok()
                     .flatten()
                     .is_some()
@@ -675,6 +687,7 @@ mod tests {
                 plan: routing::RoutePlan {
                     amounts: vec![cost, 1000],
                     expiries: Vec::new(),
+                    upfront_refuelings_msat: Vec::new(),
                 },
             },
         }

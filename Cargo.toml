@@ -28,11 +28,15 @@ freya-hypereffect = "0.3.0"
 freya-cop = "0.4.1"
 iroh = "1.0.3"
 hypereffect = "0.8.0"
-cassis-core = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", features = ["cashu"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", default-features = false, features = ["cashu"] }
+cassis-core = { git = "https://github.com/andunieee/cassis", rev = "a58f329bd72884fb6785e5711afec5187bb40e20" }
+cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "a58f329bd72884fb6785e5711afec5187bb40e20", features = ["cashu"] }
+cassis-node = { git = "https://github.com/andunieee/cassis", rev = "a58f329bd72884fb6785e5711afec5187bb40e20" }
+cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "a58f329bd72884fb6785e5711afec5187bb40e20", default-features = false, features = ["cashu"] }
 cdk = { git = "https://github.com/cashubtc/cdk", rev = "e133ed83e095f7d490478c2330bb1cf0e1617efa", default-features = false, features = ["wallet"] }
 orangedb = "0.3.0"
+# What the node's database is on, to read the tables a new layout drops (see src/engine/upgrade.rs).
+redb = "4.4"
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 # The nostr client Cassis already has, for the backup of the mints.
 ritualistic = "0.2.4"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }

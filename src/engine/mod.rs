@@ -8,10 +8,12 @@ mod backup;
 mod cassis;
 mod chain;
 mod contacts;
+mod gateway;
 mod hops;
 mod htlc;
 mod invoice;
 mod mints;
+mod offline;
 mod portal;
 mod price;
 mod proofs;
@@ -19,6 +21,7 @@ mod request;
 pub mod store;
 mod suggestions;
 mod transactions;
+mod upgrade;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,17 +30,20 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use cassis_wallet::{Home, Node, NodeConfig};
+use cassis_node::{Node, NodeConfig};
+use cassis_wallet::Home;
 use cdk::wallet::Wallet;
 use store::{CdkStore, Db};
 
 pub use backup::{RestoreReport, wallet_exists, write_recovery_phrase};
 pub use cassis::{DEFAULT_RELAYS, PaymentNotes, PaymentOffer, RouteChoice, normalize_relay};
+pub use gateway::{Asked, GatewayAccount, Providers, link as gateway_link};
 pub use hops::MintHop;
 pub use mints::{
     AddingStep, DepositLookup, DepositStatus, DepositView, MintPreview, MintSummary, OnchainOption,
     TokenPreview, Withdrawal, token_proofs,
 };
+pub use offline::{SUGGESTED_GATEWAY, SUGGESTED_PREIMAGE_SERVER};
 pub use portal::{Amount, ReceiveLink};
 pub use price::{Currency, sats_at};
 pub use proofs::{LockedProofView, ProofView};
@@ -75,6 +81,7 @@ struct Inner {
     portal: tokio::sync::OnceCell<iroh::Endpoint>,
     /// The invoices the portal issued for each link of the receive screen, by its request.
     link_invoices: Mutex<HashMap<String, Vec<portal::LinkInvoice>>>,
+    offline: offline::Offline,
     /// Told when the wallet changed on its own, see [`Engine::changes`].
     changes: (async_channel::Sender<()>, async_channel::Receiver<()>),
     /// When each sent token not claimed yet was last asked about, by transaction, see
@@ -133,7 +140,10 @@ impl Engine {
             .map_err(|e| format!("start the runtime: {e}"))?;
 
         let db = store::open(&dir.join("praline.redb"))?;
-        let home = Home::open(Some(dir.join("cassis")))?;
+        let cassis_dir = dir.join("cassis");
+        upgrade::prepare(&cassis_dir)?;
+        let home = Home::open(Some(cassis_dir.clone()))?;
+        upgrade::finish(&cassis_dir, &home.db)?;
         let seed = bip39::Mnemonic::parse(&home.config.mnemonic)
             .map_err(|e| format!("recovery phrase: {e}"))?
             .to_seed("");
@@ -143,7 +153,7 @@ impl Engine {
                 db: home.db.clone(),
                 span: tracing::info_span!("praline"),
                 serve: true,
-                settle_interval: cassis_wallet::DEFAULT_SETTLE_INTERVAL,
+                settle_interval: cassis_node::DEFAULT_SETTLE_INTERVAL,
             },
             Vec::new(),
         ))?;
@@ -161,6 +171,7 @@ impl Engine {
             deposit_locks: Mutex::default(),
             portal: tokio::sync::OnceCell::new(),
             link_invoices: Mutex::default(),
+            offline: offline::Offline::default(),
             // One is enough: what changed is read again whole.
             changes: async_channel::bounded(1),
             token_checks: Mutex::default(),
@@ -173,6 +184,7 @@ impl Engine {
             .set_preimage_releaser(invoice::releaser(&engine.0));
         engine.run_blocking(engine.clone().reopen_networks());
         engine.0.runtime.spawn(engine.clone().open_portal());
+        engine.0.runtime.spawn(engine.clone().offline_upkeep());
         engine.spawn_upkeep();
         engine.back_up_mints_if_due();
         Ok(engine)

@@ -1239,7 +1239,7 @@ dependencies = [
 [[package]]
 name = "cassis-cashu"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1255,9 +1255,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassis-cop"
+version = "0.0.0"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "cassis-core",
+ "hypereffect",
+ "iroh",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "cassis-core"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1273,7 +1290,8 @@ dependencies = [
  "postcard",
  "rand 0.8.8",
  "ritualistic",
- "secp256k1 0.31.1",
+ "secp256k1 0.33.1",
+ "send_wrapper",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1287,7 +1305,7 @@ dependencies = [
 [[package]]
 name = "cassis-networks"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
 dependencies = [
  "cassis-cashu",
  "cassis-core",
@@ -1295,20 +1313,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "cassis-wallet"
+name = "cassis-node"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
 dependencies = [
  "async-trait",
  "cassis-core",
+ "futures",
+ "iroh-base",
+ "orangedb 0.4.0",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
+name = "cassis-wallet"
+version = "0.0.0"
+source = "git+https://github.com/andunieee/cassis?rev=a58f329bd72884fb6785e5711afec5187bb40e20#a58f329bd72884fb6785e5711afec5187bb40e20"
+dependencies = [
+ "async-trait",
+ "cassis-cop",
+ "cassis-core",
  "cassis-networks",
+ "cassis-node",
  "clap",
  "futures",
- "hypereffect 0.7.0",
+ "hypereffect",
  "iroh",
  "iroh-base",
  "lowercase-hex",
- "orangedb",
+ "orangedb 0.4.0",
  "rustls",
  "serde",
  "serde_json",
@@ -2856,7 +2893,7 @@ dependencies = [
  "base64 0.22.1",
  "freya",
  "freya-hypereffect",
- "hypereffect 0.8.0",
+ "hypereffect",
  "iroh",
  "rand 0.8.8",
  "reqwest 0.12.28",
@@ -2931,7 +2968,7 @@ dependencies = [
  "bytes",
  "freya",
  "freya-components",
- "hypereffect 0.8.0",
+ "hypereffect",
  "rfd",
  "serde",
 ]
@@ -3801,17 +3838,6 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "hypereffect"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "612c20ff6ff82b06426891d305ccd6808581bd740cc99583efeee7d2cdf80ec4"
-dependencies = [
- "cel",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5947,7 +5973,20 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5bf0aaa1fa091655773d38bd0d24d58565e8ec81b6b544390c231c72b054c9f"
 dependencies = [
- "orangedb-macros",
+ "orangedb-macros 0.3.0",
+ "postcard",
+ "redb",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orangedb"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a8611812ac06531b35a873196537a65bccf11db0523ba0894ffca0195cf9e3d"
+dependencies = [
+ "orangedb-macros 0.4.0",
  "postcard",
  "redb",
  "serde",
@@ -5959,6 +5998,17 @@ name = "orangedb-macros"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4a3e4fff4b274bd3fa4cc56a776d9698d28635faa6516297ad538754a58ea4e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "orangedb-macros"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd228c6068d4fb8a8245efe55dd6abdf26e3bf050894f468f624e14617139323"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6508,6 +6558,7 @@ dependencies = [
  "bitreq",
  "cassis-core",
  "cassis-networks",
+ "cassis-node",
  "cassis-wallet",
  "cdk",
  "env_logger",
@@ -6517,13 +6568,15 @@ dependencies = [
  "freya-hypereffect",
  "freya-winit",
  "getrandom 0.3.4",
- "hypereffect 0.8.0",
+ "hypereffect",
  "iroh",
  "jni 0.22.4",
  "log",
  "lowercase-hex",
- "orangedb",
+ "orangedb 0.3.0",
+ "postcard",
  "qrcode",
+ "redb",
  "ritualistic",
  "rqrr",
  "rustls",
@@ -7659,17 +7712,6 @@ dependencies = [
 
 [[package]]
 name = "secp256k1"
-version = "0.31.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c3c81b43dc2d8877c216a3fccf76677ee1ebccd429566d3e67447290d0c42b2"
-dependencies = [
- "bitcoin_hashes 0.14.101",
- "rand 0.9.5",
- "secp256k1-sys 0.11.0",
-]
-
-[[package]]
-name = "secp256k1"
 version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7f404a8dab7a7a5a631e741d8699aa9c8e1d689fc26ccf897c7187565490b69"
@@ -7683,15 +7725,6 @@ name = "secp256k1-sys"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "secp256k1-sys"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcb913707158fadaf0d8702c2db0e857de66eb003ccfdda5924b5f5ac98efb38"
 dependencies = [
  "cc",
 ]
@@ -7745,6 +7778,9 @@ name = "send_wrapper"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
+dependencies = [
+ "futures-core",
+]
 
 [[package]]
 name = "separator"

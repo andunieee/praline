@@ -5,6 +5,7 @@ use freya::{icons::lucide, prelude::*};
 use crate::{
     engine::{Amount, ReceiveLink, sats_at, store::CassisStatus},
     fmt, keypad,
+    screens::GatewayReceive,
     ui::*,
 };
 
@@ -17,15 +18,105 @@ enum Stage {
     Failed(String),
 }
 
-/// Cassis in, opened from the scan screen: a `cop://` link to the wallet's own payment portal, which gives whoever pays the
-/// user an invoice at one of the mints.
-///
-/// TODO: a second way to receive, a gateway invoice, when a gateway and a preimage server are set
-/// in the settings; see [`crate::engine`]'s portal.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Gateway,
+    Wallet,
+}
+
+/// Cassis in, opened from the scan screen: a `cop://` link to the user's page at their gateway,
+/// when they have one and it is online, or to the wallet's own payment portal.
 #[derive(PartialEq)]
 pub struct ReceiveScreen;
 
 impl Component for ReceiveScreen {
+    fn render(&self) -> impl IntoElement {
+        let engine = use_engine();
+        let account = use_hook({
+            let engine = engine.clone();
+            move || engine.gateway_account()
+        });
+        let mut tries = use_state(|| 0u32);
+        let mut picked = use_state(|| None::<Tab>);
+        let registered = account.is_some();
+        let check = use_future(move || {
+            let _ = tries();
+            let engine = engine.clone();
+            async move {
+                match registered {
+                    true => engine.check_gateway().await,
+                    false => Err(String::new()),
+                }
+            }
+        });
+        let online = match &*check.state().read() {
+            FutureState::Fulfilled(result) => Some(result.clone()),
+            _ => None,
+        };
+        let offline = matches!(online, Some(Err(_)));
+        let tab = picked().unwrap_or(match registered && !offline {
+            true => Tab::Gateway,
+            false => Tab::Wallet,
+        });
+
+        let segment = |this: Tab, text: &'static str| {
+            ButtonSegment::new()
+                .cursor(CursorIcon::Pointer)
+                .selected(tab == this)
+                .on_press(move |_| picked.set(Some(this)))
+                .child(text)
+        };
+        let body: Element = match (tab, account, online) {
+            (Tab::Wallet, ..) | (_, None, _) => PortalReceive.into_element(),
+            (Tab::Gateway, Some(_), None) => loading().into_element(),
+            (Tab::Gateway, Some(account), Some(Ok(fiat))) => {
+                GatewayReceive { account, fiat }.into_element()
+            }
+            (Tab::Gateway, Some(_), Some(Err(error))) => rect()
+                .width(Size::fill())
+                .spacing(12.)
+                .child(notice(error, NEGATIVE))
+                .child(
+                    wide_button("Try again")
+                        .outline()
+                        .on_press(move |_| tries.set(tries() + 1)),
+                )
+                .into_element(),
+        };
+
+        ScrollView::new()
+            .width(Size::fill())
+            .height(Size::fill())
+            .child(page_header("Request payment", true))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 16., 24., 16.))
+                    .spacing(16.)
+                    .maybe_child(registered.then(|| {
+                        rect().width(Size::fill()).center().child(
+                            SegmentedButton::new()
+                                .child(segment(Tab::Gateway, "Gateway"))
+                                .child(segment(Tab::Wallet, "This wallet")),
+                        )
+                    }))
+                    .maybe_child((offline && picked().is_none() && registered).then(|| {
+                        notice(
+                            "Your gateway cannot be reached: this link works only while the wallet is open.",
+                            NEGATIVE,
+                        )
+                    }))
+                    .child(body),
+            )
+    }
+}
+
+/// A link to the wallet's own payment portal, which gives whoever pays the user an invoice at one
+/// of the mints while the wallet is open.
+#[derive(PartialEq)]
+struct PortalReceive;
+
+impl Component for PortalReceive {
     fn render(&self) -> impl IntoElement {
         let engine = use_engine();
         let refresh = use_refresh();
@@ -242,15 +333,6 @@ impl Component for ReceiveScreen {
                     .into_element(),
             };
 
-        ScrollView::new()
-            .width(Size::fill())
-            .height(Size::fill())
-            .child(page_header("Request payment", true))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .padding((4., 16., 24., 16.))
-                    .child(body),
-            )
+        body
     }
 }

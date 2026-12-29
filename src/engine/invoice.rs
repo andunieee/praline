@@ -15,7 +15,7 @@ use cassis_core::{
     protocol::{Commit, Metadata, PreparePayee},
     sats_for_msat,
 };
-use cassis_wallet::node::{PreimageReleaser, Released};
+use cassis_node::node::{PreimageReleaser, Released};
 use cdk::secp256k1::hashes::{Hash, HashEngine, hmac, sha256};
 use serde::{Deserialize, Serialize};
 

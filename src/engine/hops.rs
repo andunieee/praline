@@ -96,8 +96,9 @@ impl Engine {
                     } else {
                         &announcement.from
                     }),
-                    fee_base_msat: announcement.fee_base_msat,
-                    fee_ppm: announcement.fee_ppm,
+                    fee_base_msat: announcement.conditional_incoming_fee_msat
+                        + announcement.upfront_always_outgoing_fee_msat,
+                    fee_ppm: announcement.conditional_relative_fee_ppm,
                     min_msat: announcement.min_htlc_msat,
                     wait_secs: announcement.expected_wait_secs(),
                 };
@@ -145,8 +146,8 @@ mod tests {
                 a.autoname(),
                 a.from,
                 a.to,
-                a.fee_base_msat,
-                a.fee_ppm,
+                a.conditional_incoming_fee_msat,
+                a.conditional_relative_fee_ppm,
                 a.min_htlc_msat,
                 a.test_money
             );

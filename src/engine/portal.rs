@@ -29,10 +29,8 @@
 //! amount flow can list what that wallet paid before: a Praline payer reaches each server from a
 //! key of its own for it, so that is the same wallet coming back.
 //!
-//! TODO: the other way to receive, a gateway invoice. When a gateway and a preimage server are set
-//! in the settings (as iroh URIs), have the gateway issue the invoice (the simple flow of
-//! `../cassis/cassis-gateway`, with the payee online, not the delegated one), so a payer can pay it
-//! when the wallet is not reachable.
+//! The other way to be paid, through a gateway while the wallet is closed, is in
+//! [`super::gateway`].
 
 use std::{collections::HashMap, time::Duration};
 

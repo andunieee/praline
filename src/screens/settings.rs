@@ -2,6 +2,7 @@ use freya::prelude::*;
 
 use crate::{
     engine::{Currency, DEFAULT_RELAYS, TEST_MONEY, normalize_relay},
+    screens::GatewaySettings,
     ui::*,
 };
 
@@ -69,6 +70,7 @@ impl Component for SettingsScreen {
                                 currency_error.read().clone().map(|e| notice(e, NEGATIVE)),
                             ),
                     ))
+                    .child(section("Get paid while closed", GatewaySettings))
                     .child(section(
                         "Route relays",
                         rect()

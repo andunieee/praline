@@ -136,7 +136,7 @@ impl Engine {
             })
             .map_err(|e| e.to_string())?;
         let mode = metadata.extra.get("mode").and_then(|m| Mode::parse(m));
-        if mode == Some(Mode::SingleUse) {
+        if mode == Some(Mode::SingleUse) || self.is_gateway_management(uri) {
             return Ok(());
         }
         let mut contact = self.contact(uri)?;
