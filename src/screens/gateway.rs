@@ -189,7 +189,7 @@ impl Component for GatewaySettings {
             .child(input(
                 "Second preimage server (optional)",
                 second,
-                "A domain or a key",
+                "A web address or a key",
             ))
             .maybe_child(failure)
             .child(

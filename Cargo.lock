@@ -6577,6 +6577,7 @@ dependencies = [
  "postcard",
  "qrcode",
  "redb",
+ "reqwest 0.12.28",
  "ritualistic",
  "rqrr",
  "rustls",

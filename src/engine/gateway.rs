@@ -2,14 +2,15 @@
 //! wallet, and one or two preimage servers check that it did before it can keep the payer's money
 //! (see section 5 of Cassis's `SPEC.md`). The wallet claims what was locked when it is back.
 //!
-//! The user types where each of them is: an iroh key, a `cop://<key>?_relay=...` address, or a
-//! domain, which says what its servers' keys are at `https://<domain>/.well-known/cassis.json`:
+//! The user types where each of them is: an iroh key, its address
+//! (`cassis-gateway://<key>?_relay=...` or `cassis-preimage-server://...`), or a web address whose
+//! page has that in a `<link>` of its `<head>` (section 5.2.1):
 //!
-//! ```json
-//! {"gateway": {"id": "<key>", "relay": "<url>"}, "preimage_server": {"id": "<key>", "relay": null}}
+//! ```html
+//! <link rel="cassis-gateway" href="cassis-gateway://<key>?_relay=<relay>">
 //! ```
 //!
-//! The keys are read once, when registering: a domain that changes hands later changes nothing.
+//! The keys are read once, when registering: a page that changes later changes nothing.
 
 use std::{
     collections::HashSet,
@@ -118,53 +119,142 @@ pub fn link(portal: &str, asked: Asked, description: Option<&str>) -> String {
     uri
 }
 
+const GATEWAY: &str = "cassis-gateway";
+const PREIMAGE_SERVER: &str = "cassis-preimage-server";
+/// The link is in the head: what is past this does not matter.
+const MAX_PAGE_BYTES: usize = 256 * 1024;
+const MAX_REDIRECTS: usize = 3;
+
 #[derive(Debug, PartialEq)]
 enum Address {
     Known(PeerAddr),
-    Domain(String),
+    Page(String),
 }
 
-fn parse_address(typed: &str) -> Result<Address, String> {
-    let typed = typed.trim().trim_end_matches('/');
+/// Reads the address of a server of `role`, whose name is also its scheme.
+fn parse_uri(uri: &str, role: &str) -> Result<PeerAddr, String> {
+    let rest = match uri.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case(role) => rest,
+        _ => return Err(format!("{uri} is not a {role}:// address")),
+    };
+    let uri = CopUri::parse(&format!("cop://{rest}")).map_err(|e| e.to_string())?;
+    let id = uri.endpoint.parse();
+    Ok(PeerAddr {
+        id: id.map_err(|e| format!("{} is not a key: {e}", uri.endpoint))?,
+        relay: uri.relay,
+    })
+}
+
+fn parse_address(typed: &str, role: &str) -> Result<Address, String> {
+    let typed = typed.trim();
     if let Ok(id) = typed.parse() {
         return Ok(Address::Known(PeerAddr { id, relay: None }));
     }
-    let host = match typed.split_once("://") {
-        Some((scheme, _)) if scheme.eq_ignore_ascii_case("cop") => {
-            let uri = CopUri::parse(typed).map_err(|e| e.to_string())?;
-            let id = uri
-                .endpoint
-                .parse()
-                .map_err(|e| format!("{typed} has no valid key: {e}"))?;
-            return Ok(Address::Known(PeerAddr {
-                id,
-                relay: uri.relay,
-            }));
-        }
-        Some((scheme, host)) if scheme.eq_ignore_ascii_case("https") => host,
-        Some(_) => return Err(format!("{typed} is not a domain or a key")),
+    let rest = match typed.split_once("://") {
+        Some((scheme, rest)) if ["https", "http"].contains(&&*scheme.to_ascii_lowercase()) => rest,
+        Some(_) => return parse_uri(typed, role).map(Address::Known),
         None => typed,
     };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':');
     if !host.contains('.') || !host.chars().all(plain) {
-        return Err(format!("{typed} is not a domain or a key"));
+        return Err(format!("{typed} is not a web address or a key"));
     }
-    Ok(Address::Domain(host.to_ascii_lowercase()))
+    Ok(Address::Page(format!("https://{rest}")))
 }
 
 async fn resolve(typed: &str, role: &str) -> Result<PeerAddr, String> {
-    let host = match parse_address(typed)? {
+    let url = match parse_address(typed, role)? {
         Address::Known(address) => return Ok(address),
-        Address::Domain(host) => host,
+        Address::Page(url) => url,
     };
-    let page = super::price::get_json(&format!("https://{host}/.well-known/cassis.json"))
+    let page = fetch(&url)
         .await
-        .map_err(|e| format!("Could not look up {host}: {e}"))?;
-    let address = page
-        .get(role)
-        .filter(|address| !address.is_null())
-        .ok_or_else(|| format!("{host} names no {}", role.replace('_', " ")))?;
-    serde_json::from_value(address.clone()).map_err(|e| format!("{host} gives a bad address: {e}"))
+        .map_err(|e| format!("Could not open {url}: {e}"))?;
+    find_link(&page, role).ok_or_else(|| format!("{url} has no {role} link."))
+}
+
+async fn fetch(url: &str) -> Result<String, String> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS || attempt.url().scheme() != "https" {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
+    let client = reqwest::Client::builder()
+        .timeout(CHECK_TIMEOUT)
+        .redirect(redirects)
+        .https_only(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("status {}", response.status()));
+    }
+    let mut page = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        page.extend_from_slice(&chunk);
+        if page.len() >= MAX_PAGE_BYTES {
+            page.truncate(MAX_PAGE_BYTES);
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&page).into_owned())
+}
+
+/// The address in the first valid `<link rel="role">` of the `<head>`.
+fn find_link(html: &str, role: &str) -> Option<PeerAddr> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<head")?;
+    let end = lower[start..]
+        .find("</head")
+        .map_or(html.len(), |i| start + i);
+    lower[start..end]
+        .match_indices("<link")
+        .find_map(|(i, tag)| {
+            let tag = &html[start + i + tag.len()..end];
+            if !tag.starts_with(|c: char| c.is_ascii_whitespace() || c == '/') {
+                return None;
+            }
+            let attributes = attributes(tag);
+            let value = |name| attributes.iter().find(|(k, _)| k == name).map(|(_, v)| *v);
+            value("rel")?
+                .split_ascii_whitespace()
+                .find(|rel| rel.eq_ignore_ascii_case(role))?;
+            parse_uri(value("href")?.trim(), role).ok()
+        })
+}
+
+/// The attributes of the tag `rest` starts in, up to its `>`, their names in lower case.
+fn attributes(mut rest: &str) -> Vec<(String, &str)> {
+    let blank = |c: char| c.is_ascii_whitespace() || c == '/';
+    let mut found = Vec::new();
+    loop {
+        rest = rest.trim_start_matches(blank);
+        if rest.is_empty() || rest.starts_with('>') {
+            return found;
+        }
+        let ends = |c: char| blank(c) || matches!(c, '=' | '>');
+        // A stray `=` starts a name, so that each turn takes something.
+        let first = rest.chars().next().map_or(0, char::len_utf8);
+        let name_end = rest[first..].find(ends).map_or(rest.len(), |i| first + i);
+        let name = rest[..name_end].to_ascii_lowercase();
+        rest = rest[name_end..].trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start();
+            let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''));
+            let (from, length) = match quote {
+                Some(quote) => (1, after[1..].find(quote)),
+                None => (0, after.find(|c: char| c.is_ascii_whitespace() || c == '>')),
+            };
+            let to = length.map_or(after.len(), |length| from + length);
+            value = &after[from..to];
+            rest = &after[(to + from).min(after.len())..];
+        }
+        found.push((name, value));
+    }
 }
 
 /// A wallet that receives, as the network the offline flows ask for: it never funds anything.
@@ -345,10 +435,10 @@ pub async fn register(
     networks: &[NetworkId],
     max_offline_secs: u64,
 ) -> Result<Registration, String> {
-    let gateway = resolve(&providers.gateway, "gateway").await?;
+    let gateway = resolve(&providers.gateway, GATEWAY).await?;
     let mut servers: Vec<PeerAddr> = Vec::new();
     for typed in &providers.preimage_servers {
-        let server = resolve(typed, "preimage_server").await?;
+        let server = resolve(typed, PREIMAGE_SERVER).await?;
         if servers.iter().any(|other| other.id == server.id) {
             return Err("Both preimage servers are the same one.".into());
         }
@@ -633,33 +723,61 @@ mod tests {
 
     #[test]
     fn reads_what_the_user_types() {
-        assert_eq!(parse_address(KEY), Ok(Address::Known(peer(KEY))));
-        let with_relay = parse_address(&format!("cop://{KEY}?_relay=https%3A%2F%2Fr.example"));
-        assert_eq!(
-            with_relay,
+        let known = |key, relay: Option<&str>| {
             Ok(Address::Known(PeerAddr {
-                relay: Some("https://r.example".into()),
-                ..peer(KEY)
+                relay: relay.map(str::to_owned),
+                ..peer(key)
             }))
+        };
+        assert_eq!(parse_address(KEY, GATEWAY), known(KEY, None));
+        let uri = format!("cassis-gateway://{KEY}?_relay=https%3A%2F%2Fr.example");
+        assert_eq!(
+            parse_address(&uri, GATEWAY),
+            known(KEY, Some("https://r.example"))
         );
-        for typed in [
-            "gateway.example",
-            " https://Gateway.example/ ",
-            "GATEWAY.example",
+        assert!(parse_address(&uri, PREIMAGE_SERVER).is_err());
+        for (typed, url) in [
+            ("gateway.example", "https://gateway.example"),
+            (" http://gateway.example/a ", "https://gateway.example/a"),
+            ("HTTPS://gateway.example/", "https://gateway.example/"),
         ] {
             assert_eq!(
-                parse_address(typed),
-                Ok(Address::Domain("gateway.example".into()))
+                parse_address(typed, GATEWAY),
+                Ok(Address::Page(url.into())),
+                "{typed}"
             );
         }
-        for typed in [
+        let cop = format!("cop://{KEY}");
+        for typed in ["", "gateway", "ftp://a.example", "u@a.example", &cop] {
+            assert!(parse_address(typed, GATEWAY).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn finds_the_link_of_a_role() {
+        let page = format!(
+            r#"<!doctype html><HTML><Head lang=en><link rel="stylesheet" href="a.css">
+            <linkx rel="cassis-gateway" href="cassis-gateway://{OTHER}">
+            <link rel="cassis-gateway" href="cop://{OTHER}">
+            <link rel=cassis-preimage-server href=cassis-preimage-server://{OTHER}>
+            <LINK href='cassis-gateway://{KEY}?_relay=https%3A%2F%2Fr.example' async REL = "alternate Cassis-Gateway"/>
+            </head><body><link rel="cassis-order" href="cop://{KEY}"></body></html>"#
+        );
+        let gateway = find_link(&page, GATEWAY).unwrap();
+        assert_eq!(gateway.id, peer(KEY).id);
+        assert_eq!(gateway.relay.as_deref(), Some("https://r.example"));
+        assert_eq!(find_link(&page, PREIMAGE_SERVER), Some(peer(OTHER)));
+        let body =
+            format!(r#"<head></head><link rel="cassis-gateway" href="cassis-gateway://{KEY}">"#);
+        for page in [
             "",
-            "gateway",
-            "http://gateway.example",
-            "a.example/path",
-            "u@a.example",
+            "<head>",
+            "<head><link",
+            "<head><link rel=\"",
+            "<head><link = ==>",
+            &body,
         ] {
-            assert!(parse_address(typed).is_err(), "{typed}");
+            assert_eq!(find_link(page, GATEWAY), None, "{page}");
         }
     }
 
